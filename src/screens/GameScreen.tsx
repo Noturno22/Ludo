@@ -24,12 +24,13 @@ import {
   HOME_STRETCH,
   SAFE_SQUARES,
   BASE_CORNERS,
+  BASE_TOKEN_SLOTS,
   COLOR_START,
   tokenToCoord,
   type Token,
 } from "@/lib/ludo";
 import { cn, colorClass, formatKz } from "@/lib/utils";
-import { playDiceRoll, playMove, playCapture, playWin } from "@/lib/sounds";
+import { playDiceRoll, playDiceLand, playMove, playCapture, playWin, playLose, playTurnStart } from "@/lib/sounds";
 import type { WalletInfo } from "@/lib/types";
 
 interface Player {
@@ -90,6 +91,28 @@ interface TrailDot {
   y: number;
 }
 
+interface CaptureExplosion {
+  id: string;
+  socketId: string;
+  tokenId: number;
+  color: string;
+  x: number; // percentage 0..100 (board-relative)
+  y: number;
+  at: number;
+}
+
+interface CapturedToken {
+  id: string;
+  color: string;
+  tokenId: number;
+  username: string;
+  baseX: number; // base slot position (percentage of board)
+  baseY: number;
+  startX: number; // capture cell position (percentage of board)
+  startY: number;
+  at: number;
+}
+
 export default function GameScreen() {
   const navigate = useNavStore((s) => s.navigate);
   const reset = useNavStore((s) => s.reset);
@@ -116,6 +139,9 @@ export default function GameScreen() {
   const [trailDots, setTrailDots] = useState<TrailDot[]>([]);
   const [showTurnBanner, setShowTurnBanner] = useState(false);
   const [showConfetti, setShowConfetti] = useState(false);
+  const [captureExplosions, setCaptureExplosions] = useState<CaptureExplosion[]>([]);
+  const [capturedTokens, setCapturedTokens] = useState<CapturedToken[]>([]);
+  const [animatingToken, setAnimatingToken] = useState<{ socketId: string; tokenId: number } | null>(null);
   const socketRef = useRef<ReturnType<typeof getSocket> | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   // Track which tokens are off-base so we can detect captures
@@ -175,22 +201,18 @@ export default function GameScreen() {
     sock.on("connect", emitJoin);
 
     const onState = (s: RoomState) => {
-      // Detect captures: compare each player's tokens to previous snapshot
-      let captured = false;
+      // Track previous progress so we can detect captures when room:state
+      // arrives (fallback path — primary capture signal comes from
+      // game:move-update which carries the capturedTokens array).
       for (const p of s.players) {
         if (!p.tokens) continue;
         for (const t of p.tokens) {
           const key = `${p.userId}-${t.id}`;
-          const prev = prevProgressRef.current[key];
-          if (prev !== undefined && prev >= 0 && t.progress === -1) {
-            captured = true;
-          }
           prevProgressRef.current[key] = t.progress;
         }
       }
-      if (captured) playCapture();
 
-      // Detect turn change to ME → show banner
+      // Detect turn change to ME → show banner + chime
       const me = s.players.find((p) => p.userId === user.id);
       if (me && s.status === "PLAYING") {
         if (
@@ -199,6 +221,7 @@ export default function GameScreen() {
           s.currentTurn === me.socketId
         ) {
           setShowTurnBanner(true);
+          playTurnStart();
           setTimeout(() => setShowTurnBanner(false), 2000);
         }
         prevTurnRef.current = s.currentTurn;
@@ -209,7 +232,10 @@ export default function GameScreen() {
     const onDice = (d: { value: number; rolledBy: string; movableTokenIds?: number[] }) => {
       setRolling(false);
       setRollHistory((h) => [d.value, ...h].slice(0, 5));
-      playDiceRoll();
+      // Roll sound plays immediately when the user clicks "Lançar Dado" (in
+      // rollDice() below); here the dice has finished tumbling, so play the
+      // landing clack.
+      playDiceLand();
       setShowSparkles(true);
       setTimeout(() => setShowSparkles(false), 700);
     };
@@ -221,9 +247,13 @@ export default function GameScreen() {
       tokenId: number;
       progress: number;
       captured?: boolean;
+      capturedTokens?: Array<{ color: string; tokenId: number; username: string; socketId: string }>;
       finished?: boolean;
     }) => {
       playMove();
+      setAnimatingToken({ socketId: info.socketId, tokenId: info.tokenId });
+      setTimeout(() => setAnimatingToken(null), 800);
+
       // Render a fading trail behind the moving token. We position the dots
       // using the previously-stored cell coordinate, then the new coordinate
       // is computed from the player's color + new token progress.
@@ -251,6 +281,54 @@ export default function GameScreen() {
         }, 900);
       }
       if (newCoord) prevTokenCellRef.current[key] = newCoord;
+
+      // Capture animation
+      const capList = info.capturedTokens || (info.captured ? [{ color: info.color, tokenId: -1, username: "", socketId: info.socketId }] : []);
+      if (capList.length > 0) {
+        playCapture();
+        const landingCoord = newCoord;
+        if (landingCoord) {
+          const xPct = (landingCoord[1] / 14) * 100;
+          const yPct = (landingCoord[0] / 14) * 100;
+          // Explosion at the landing cell
+          const explosionId = Math.random().toString(36).slice(2);
+          setCaptureExplosions((prev) => [
+            ...prev,
+            { id: explosionId, socketId: info.socketId, tokenId: info.tokenId, color: info.color, x: xPct, y: yPct, at: Date.now() },
+          ]);
+          setTimeout(() => {
+            setCaptureExplosions((prev) => prev.filter((e) => e.id !== explosionId));
+          }, 1200);
+
+          // Blast-off animation for each captured token — flies from the
+          // landing cell back to its base slot.
+          for (const cap of capList) {
+            const baseSlots = BASE_TOKEN_SLOTS[cap.color] || BASE_TOKEN_SLOTS.red;
+            // Use the captured token's id if available, otherwise fall back
+            // to the first slot.
+            const slotIdx = cap.tokenId >= 0 && cap.tokenId < baseSlots.length ? cap.tokenId : 0;
+            const slot = baseSlots[slotIdx];
+            const capId = Math.random().toString(36).slice(2);
+            setCapturedTokens((prev) => [
+              ...prev,
+              {
+                id: capId,
+                color: cap.color,
+                tokenId: cap.tokenId,
+                username: cap.username,
+                startX: xPct,
+                startY: yPct,
+                baseX: (slot[1] / 14) * 100,
+                baseY: (slot[0] / 14) * 100,
+                at: Date.now(),
+              },
+            ]);
+            setTimeout(() => {
+              setCapturedTokens((prev) => prev.filter((c) => c.id !== capId));
+            }, 1100);
+          }
+        }
+      }
     };
     const onWinner = (w: {
       userId: string;
@@ -266,11 +344,12 @@ export default function GameScreen() {
         avatar: w.avatar,
         prizePool: w.prizePool,
       });
-      playWin();
-      // Confetti only if I won
       if (w.userId === user.id) {
+        playWin();
         setShowConfetti(true);
         setTimeout(() => setShowConfetti(false), 4000);
+      } else {
+        playLose();
       }
       // Save a replay entry (client-side, fire-and-forget)
       if (!replaySavedRef.current && w.moves) {
@@ -537,6 +616,9 @@ export default function GameScreen() {
           isMyTurn={isMyTurn && !!room.diceRolled}
           onSelectToken={selectToken}
           trailDots={trailDots}
+          captureExplosions={captureExplosions}
+          capturedTokens={capturedTokens}
+          animatingToken={animatingToken}
         />
       </div>
 
@@ -737,7 +819,7 @@ function Confetti() {
 }
 
 // =====================================================================
-// Dice — pips (dots) + roll history + particle sparkles
+// 3D Realistic Dice — cube with 6 faces, physics-like tumble animation
 // =====================================================================
 function Dice({
   value,
@@ -750,68 +832,110 @@ function Dice({
   history: number[];
   sparkles: boolean;
 }) {
-  const face = rolling ? Math.floor(Math.random() * 6) + 1 : value;
-  const rolled = value !== null;
+  const [displayFace, setDisplayFace] = useState(1);
+
+  // Tumble through faces while rolling
+  useEffect(() => {
+    if (!rolling) {
+      if (value) setDisplayFace(value);
+      return;
+    }
+    const interval = setInterval(() => {
+      setDisplayFace(Math.floor(Math.random() * 6) + 1);
+    }, 60);
+    return () => clearInterval(interval);
+  }, [rolling, value]);
 
   return (
-    <div className="flex flex-col items-center gap-1.5">
-      <div className="relative">
+    <div className="flex flex-col items-center gap-2">
+      <div className="relative" style={{ perspective: "400px" }}>
+        {/* Shadow under dice */}
+        <motion.div
+          animate={rolling ? { scale: [1, 0.7, 1], opacity: [0.4, 0.2, 0.4] } : { scale: 1, opacity: 0.3 }}
+          transition={{ duration: 0.3, repeat: rolling ? Infinity : 0 }}
+          className="absolute left-1/2 top-full h-2 w-12 -translate-x-1/2 translate-y-1 rounded-full bg-black blur-md"
+        />
+
+        {/* 3D Dice cube */}
         <motion.div
           animate={
             rolling
-              ? { rotate: [0, 90, 180, 270, 360], scale: [1, 1.15, 1] }
-              : { rotate: 0, scale: 1 }
+              ? {
+                  rotateX: [0, 180, 360, 540, 720],
+                  rotateY: [0, 90, 270, 450, 720],
+                  rotateZ: [0, 45, 90, 135, 180],
+                  y: [0, -20, 0, -10, 0],
+                  x: [0, 5, -5, 3, 0],
+                }
+              : { rotateX: 0, rotateY: 0, rotateZ: 0, x: 0, y: 0 }
           }
-          transition={{ duration: 0.6, repeat: rolling ? Infinity : 0 }}
-          className={cn(
-            "relative flex h-16 w-16 items-center justify-center rounded-2xl border-2 p-2 transition-colors",
-            rolled
-              ? "border-gold bg-gradient-to-br from-gold via-amber-400 to-amber-600 glow-gold"
-              : "border-white/10 bg-gradient-to-br from-slate-800 to-slate-900",
-          )}
+          transition={{
+            duration: rolling ? 0.8 : 0.3,
+            repeat: rolling ? Infinity : 0,
+            ease: "easeInOut",
+          }}
+          style={{ transformStyle: "preserve-3d" }}
+          className="relative h-16 w-16"
         >
-          {/* Pips */}
-          {face ? <Pips n={face} rolled={rolled} /> : <span className="text-3xl">🎲</span>}
+          {/* 6 faces of the cube */}
+          <DiceFace n={1} displayN={displayFace} rolled={!!value} />
+          <DiceFace n={2} displayN={displayFace} rolled={!!value} />
+          <DiceFace n={3} displayN={displayFace} rolled={!!value} />
+          <DiceFace n={4} displayN={displayFace} rolled={!!value} />
+          <DiceFace n={5} displayN={displayFace} rolled={!!value} />
+          <DiceFace n={6} displayN={displayFace} rolled={!!value} />
         </motion.div>
+
+        {/* Glow when rolled */}
+        {value && !rolling && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.8 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="pointer-events-none absolute inset-0 rounded-2xl bg-gold/20 blur-xl"
+          />
+        )}
 
         {/* Particle sparkles */}
         <AnimatePresence>
           {sparkles &&
-            Array.from({ length: 8 }).map((_, i) => (
-              <motion.span
-                key={i}
-                initial={{ opacity: 1, x: 0, y: 0, scale: 0.6 }}
-                animate={{
-                  opacity: 0,
-                  x: (Math.random() - 0.5) * 80,
-                  y: (Math.random() - 0.5) * 80,
-                  scale: 1.2,
-                }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.7, ease: "easeOut" }}
-                className="pointer-events-none absolute left-1/2 top-1/2 h-1.5 w-1.5 rounded-full bg-gold"
-                style={{ boxShadow: "0 0 6px rgba(255,215,0,0.9)" }}
-              />
-            ))}
+            Array.from({ length: 12 }).map((_, i) => {
+              const angle = (i / 12) * Math.PI * 2;
+              const dist = 50 + Math.random() * 30;
+              return (
+                <motion.span
+                  key={i}
+                  initial={{ opacity: 1, x: 0, y: 0, scale: 0.4 }}
+                  animate={{
+                    opacity: 0,
+                    x: Math.cos(angle) * dist,
+                    y: Math.sin(angle) * dist,
+                    scale: 1.5,
+                  }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.8, ease: "easeOut" }}
+                  className="pointer-events-none absolute left-1/2 top-1/2 h-2 w-2 rounded-full bg-gold"
+                  style={{ boxShadow: "0 0 8px rgba(255,215,0,1)" }}
+                />
+              );
+            })}
         </AnimatePresence>
       </div>
 
-      {/* Roll history */}
+      {/* Roll history with mini dice */}
       {history.length > 0 && (
-        <div className="no-scrollbar flex items-center gap-1">
+        <div className="no-scrollbar flex items-center gap-1.5">
           {history.map((h, i) => (
-            <div
+            <motion.div
               key={i}
+              initial={{ scale: 0, rotate: -180 }}
+              animate={{ scale: 1, rotate: 0 }}
               className={cn(
-                "flex h-5 w-5 items-center justify-center rounded-md border text-[8px] font-bold",
-                i === 0
-                  ? "border-gold/60 bg-gold/10 text-gold"
-                  : "border-white/10 bg-white/5 text-muted-foreground",
+                "mini-dice h-5 w-5",
+                i === 0 ? "text-gold" : "text-muted-foreground/60",
               )}
-              title={`Roll ${i + 1}: ${h}`}
             >
-              {h}
-            </div>
+              <PipsMini n={h} />
+            </motion.div>
           ))}
         </div>
       )}
@@ -819,15 +943,38 @@ function Dice({
   );
 }
 
-/** Real-die pip layouts. */
+// Individual cube face positioned in 3D space
+function DiceFace({ n, displayN, rolled }: { n: number; displayN: number; rolled: boolean }) {
+  // Only show the displayFace on the "front" face; others are hidden but exist for 3D effect
+  const isFront = n === 1;
+  const transforms: Record<number, string> = {
+    1: "translateZ(32px)",
+    2: "rotateY(180deg) translateZ(32px)",
+    3: "rotateY(90deg) translateZ(32px)",
+    4: "rotateY(-90deg) translateZ(32px)",
+    5: "rotateX(90deg) translateZ(32px)",
+    6: "rotateX(-90deg) translateZ(32px)",
+  };
+  return (
+    <div
+      className={cn(
+        "absolute inset-0 flex items-center justify-center rounded-xl border-2 p-2",
+        rolled
+          ? "border-gold/80 bg-gradient-to-br from-gold via-amber-400 to-amber-600"
+          : "border-white/15 bg-gradient-to-br from-slate-700 to-slate-900",
+      )}
+      style={{ transform: transforms[n], backfaceVisibility: "hidden" }}
+    >
+      {isFront && <Pips n={displayN} rolled={rolled} />}
+    </div>
+  );
+}
+
+/** Real-die pip layouts (large). */
 function Pips({ n, rolled }: { n: number; rolled: boolean }) {
   const layouts: Record<number, number[]> = {
-    1: [5],
-    2: [1, 9],
-    3: [1, 5, 9],
-    4: [1, 3, 7, 9],
-    5: [1, 3, 5, 7, 9],
-    6: [1, 3, 4, 6, 7, 9],
+    1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9],
+    5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9],
   };
   const active = new Set(layouts[n] || []);
   return (
@@ -838,16 +985,34 @@ function Pips({ n, rolled }: { n: number; rolled: boolean }) {
         return (
           <div key={idx} className="flex items-center justify-center">
             {on && (
-              <span
+              <motion.span
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
                 className={cn(
-                  "h-1.5 w-1.5 rounded-full",
-                  rolled ? "bg-black/80" : "bg-gold shadow-[0_0_4px_rgba(255,215,0,0.7)]",
+                  "h-2 w-2 rounded-full",
+                  rolled ? "bg-black/80" : "bg-gold shadow-[0_0_6px_rgba(255,215,0,0.8)]",
                 )}
               />
             )}
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Mini pips for roll history. */
+function PipsMini({ n }: { n: number }) {
+  const layouts: Record<number, number[]> = {
+    1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9],
+    5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9],
+  };
+  const active = new Set(layouts[n] || []);
+  return (
+    <div className="grid h-full w-full grid-cols-3 grid-rows-3 gap-px">
+      {Array.from({ length: 9 }).map((_, i) => (
+        <i key={i} className={cn(active.has(i + 1) ? "on" : "")} />
+      ))}
     </div>
   );
 }
@@ -862,6 +1027,9 @@ function Board({
   isMyTurn,
   onSelectToken,
   trailDots,
+  captureExplosions,
+  capturedTokens,
+  animatingToken,
 }: {
   room: RoomState;
   myUserId?: string;
@@ -869,6 +1037,9 @@ function Board({
   isMyTurn: boolean;
   onSelectToken: (tokenId: number) => void;
   trailDots: TrailDot[];
+  captureExplosions: CaptureExplosion[];
+  capturedTokens: CapturedToken[];
+  animatingToken: { socketId: string; tokenId: number } | null;
 }) {
   const cellTokens = useMemo(() => {
     const map = new Map<string, Array<{ player: Player; token: Token }>>();
@@ -1038,12 +1209,18 @@ function Board({
                   {tokens.map(({ player, token }, i) => {
                     const isMovable = movableSet.has(`${player.color}-${token.id}`);
                     const isMine = player.userId === myUserId;
+                    const isAnimating =
+                      !!animatingToken &&
+                      animatingToken.socketId === player.socketId &&
+                      animatingToken.tokenId === token.id;
                     return (
-                      <button
+                      <motion.button
                         key={`${player.socketId}-${token.id}-${i}`}
                         type="button"
                         disabled={!isMovable}
                         onClick={() => isMovable && onSelectToken(token.id)}
+                        animate={isAnimating ? { scale: [1, 1.4, 1], y: [0, -3, 0] } : { scale: 1, y: 0 }}
+                        transition={{ duration: 0.6, ease: "easeInOut" }}
                         className={cn(
                           "ludo-token h-3 w-3 border",
                           colorClass(player.color),
@@ -1080,6 +1257,82 @@ function Board({
               transform: "translate(-50%, -50%)",
             }}
           />
+        ))}
+      </AnimatePresence>
+
+      {/* Capture explosions — 💥 bursts outward with red/orange particles */}
+      <AnimatePresence>
+        {captureExplosions.map((ex) => (
+          <motion.div
+            key={ex.id}
+            initial={{ opacity: 1, scale: 0.4 }}
+            animate={{ opacity: 0, scale: 1.8 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.8, ease: "easeOut" }}
+            className="pointer-events-none absolute"
+            style={{
+              left: `${ex.x}%`,
+              top: `${ex.y}%`,
+              transform: "translate(-50%, -50%)",
+            }}
+          >
+            <span className="block text-2xl drop-shadow-[0_0_6px_rgba(255,80,0,0.9)]">💥</span>
+            {Array.from({ length: 8 }).map((_, i) => {
+              const angle = (i / 8) * Math.PI * 2;
+              const dist = 24 + Math.random() * 16;
+              const colors = ["#FF4500", "#FF8C00", "#FFD700", "#FF6347"];
+              return (
+                <motion.span
+                  key={i}
+                  initial={{ opacity: 1, x: 0, y: 0, scale: 1 }}
+                  animate={{
+                    opacity: 0,
+                    x: Math.cos(angle) * dist,
+                    y: Math.sin(angle) * dist,
+                    scale: 0.2,
+                  }}
+                  transition={{ duration: 0.7, ease: "easeOut" }}
+                  className="absolute left-1/2 top-1/2 h-2 w-2 rounded-full"
+                  style={{
+                    background: colors[i % colors.length],
+                    boxShadow: `0 0 6px ${colors[i % colors.length]}`,
+                  }}
+                />
+              );
+            })}
+          </motion.div>
+        ))}
+      </AnimatePresence>
+
+      {/* Captured token "blast off" — flies from capture cell back to base slot */}
+      <AnimatePresence>
+        {capturedTokens.map((cap) => (
+          <motion.div
+            key={cap.id}
+            initial={{
+              left: `${cap.startX}%`,
+              top: `${cap.startY}%`,
+              scale: 1.4,
+              opacity: 1,
+              filter: "hue-rotate(0deg) brightness(1.5)",
+            }}
+            animate={{
+              left: `${cap.baseX}%`,
+              top: `${cap.baseY}%`,
+              scale: [1.4, 1.8, 0.6],
+              opacity: [1, 0.9, 0],
+              filter: ["hue-rotate(0deg) brightness(1.5)", "hue-rotate(-30deg) brightness(2)", "hue-rotate(0deg) brightness(1)"],
+            }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 1, ease: "easeIn" }}
+            className={cn(
+              "pointer-events-none absolute h-3 w-3 rounded-full border-2 border-white",
+              colorClass(cap.color),
+            )}
+            style={{ transform: "translate(-50%, -50%)" }}
+          >
+            <span className="absolute inset-0 animate-ping rounded-full bg-red-500/60" />
+          </motion.div>
         ))}
       </AnimatePresence>
     </div>

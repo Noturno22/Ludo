@@ -208,9 +208,49 @@ export default function LoginScreen() {
           </button>
         </div>
 
-        <p className="mt-5 rounded-lg bg-gold/10 p-2 text-center text-xs text-gold/90">
-          🎁 Demo: <span className="font-bold">mestre@nti.com</span> / <span className="font-bold">demo1234</span>
-        </p>
+        <div className="mt-5 rounded-xl border border-gold/20 bg-gold/10 p-3 text-xs text-gold/90">
+          <p className="mb-1.5 text-center text-[11px] font-semibold uppercase tracking-wider text-gold/80">
+            🎁 Contas Demo — senha: <span className="font-bold">demo1234</span>
+          </p>
+          <div className="grid grid-cols-1 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setEmail("mestre@nti.com");
+                setPassword("demo1234");
+                setMode("login");
+              }}
+              className="flex items-center justify-between rounded-lg bg-white/5 px-2.5 py-1.5 text-left text-white transition-colors hover:bg-white/10"
+            >
+              <span className="flex items-center gap-2"><span>👑</span> <span className="font-semibold">mestre@nti.com</span></span>
+              <span className="text-[10px] text-white/40">MestreLudo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEmail("rainha@nti.com");
+                setPassword("demo1234");
+                setMode("login");
+              }}
+              className="flex items-center justify-between rounded-lg bg-white/5 px-2.5 py-1.5 text-left text-white transition-colors hover:bg-white/10"
+            >
+              <span className="flex items-center gap-2"><span>🦅</span> <span className="font-semibold">rainha@nti.com</span></span>
+              <span className="text-[10px] text-white/40">RainhaDice</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEmail("tigre@nti.com");
+                setPassword("demo1234");
+                setMode("login");
+              }}
+              className="flex items-center justify-between rounded-lg bg-white/5 px-2.5 py-1.5 text-left text-white transition-colors hover:bg-white/10"
+            >
+              <span className="flex items-center gap-2"><span>🐯</span> <span className="font-semibold">tigre@nti.com</span></span>
+              <span className="text-[10px] text-white/40">TigreForte</span>
+            </button>
+          </div>
+        </div>
       </motion.div>
 
       <p className="relative z-10 mt-6 text-center text-[11px] text-white/40">

@@ -180,6 +180,7 @@ export default function RoomsScreen() {
               room={r}
               onJoin={() => joinRoom(r.id)}
               joining={joining === r.id}
+              onSpectate={() => navigate("spectator", { roomId: r.id })}
             />
           ))
         )}
@@ -202,10 +203,12 @@ function RoomCard({
   room,
   onJoin,
   joining,
+  onSpectate,
 }: {
   room: GameRoomInfo;
   onJoin: () => void;
   joining: boolean;
+  onSpectate: () => void;
 }) {
   return (
     <motion.div
@@ -273,7 +276,7 @@ function RoomCard({
       {/* Spectator entry — visible only for rooms currently playing */}
       {room.status === "PLAYING" && (
         <Button
-          onClick={() => navigate("spectator", { roomId: room.id })}
+          onClick={onSpectate}
           variant="outline"
           className="mt-2 w-full border-purple/40 text-purple-foreground hover:bg-purple/10"
         >

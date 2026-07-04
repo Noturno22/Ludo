@@ -121,8 +121,33 @@ export default function AchievementsScreen() {
 
   if (!achievements) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-gold" />
+      <div className="min-h-screen px-4 py-4">
+        <header className="flex items-center gap-3">
+          <button onClick={back} className="rounded-full p-1.5 hover:bg-white/5">
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+          <h1 className="text-xl font-bold">Conquistas</h1>
+        </header>
+        <div className="glass mt-4 rounded-2xl p-4">
+          <div className="flex items-center justify-between">
+            <div className="space-y-2">
+              <div className="skeleton h-2 w-20 rounded" />
+              <div className="skeleton h-7 w-16 rounded" />
+            </div>
+            <div className="skeleton h-14 w-14 rounded-full" />
+          </div>
+          <div className="skeleton mt-3 h-2 w-full rounded-full" />
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="glass rounded-2xl p-3">
+              <div className="skeleton mx-auto h-14 w-14 rounded-full" />
+              <div className="skeleton mx-auto mt-2 h-3 w-20 rounded" />
+              <div className="skeleton mx-auto mt-1.5 h-2 w-24 rounded" />
+              <div className="skeleton mt-2 h-1.5 w-full rounded-full" />
+            </div>
+          ))}
+        </div>
       </div>
     );
   }

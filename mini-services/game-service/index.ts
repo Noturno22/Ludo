@@ -70,6 +70,8 @@ interface MoveRecord {
   progress: number
   /** was an opponent token captured on this move? */
   captured: boolean
+  /** list of captured tokens (color, tokenId, ownerUsername) — empty if none */
+  capturedTokens: Array<{ color: string; tokenId: number; username: string; socketId: string }>
 }
 
 interface LiveViewer {
@@ -270,12 +272,13 @@ function executeMove(
   player: RoomPlayer,
   tokenId: number,
   dice: number
-): { extraTurn: boolean; captured: boolean; finished: boolean } {
+): { extraTurn: boolean; captured: boolean; finished: boolean; capturedTokens: Array<{ color: string; tokenId: number; username: string; socketId: string }> } {
   const token = player.tokens.find((t) => t.id === tokenId)
-  if (!token) return { extraTurn: false, captured: false, finished: false }
+  if (!token) return { extraTurn: false, captured: false, finished: false, capturedTokens: [] }
 
   let captured = false
   let finished = false
+  const capturedTokens: Array<{ color: string; tokenId: number; username: string; socketId: string }> = []
 
   if (token.progress === -1) {
     // Soltar peça da base (requer 6)
@@ -284,7 +287,7 @@ function executeMove(
     const newProgress = token.progress + dice
     if (newProgress > 56) {
       // não pode ultrapassar o fim — não deveria chegar aqui pois getMovableTokens filtra
-      return { extraTurn: false, captured: false, finished: false }
+      return { extraTurn: false, captured: false, finished: false, capturedTokens: [] }
     }
     token.progress = newProgress
 
@@ -302,6 +305,12 @@ function executeMove(
             if (oPathIdx === myPathIdx) {
               ot.progress = -1 // capturada → volta à base
               captured = true
+              capturedTokens.push({
+                color: other.color,
+                tokenId: ot.id,
+                username: other.username,
+                socketId: other.socketId,
+              })
               io.to(`room:${room.id}`).emit('chat:message', sysMsg(
                 `💥 ${player.username} capturou uma peça de ${other.username}!`,
                 '💥'
@@ -323,6 +332,7 @@ function executeMove(
     progress: token.progress,
     tokens: player.tokens,
     captured,
+    capturedTokens,
     finished,
   })
 
@@ -343,7 +353,7 @@ function executeMove(
 
   // Turno extra: tirou 6, capturou, ou finalizou peça
   const extraTurn = dice === 6 || captured || finished
-  return { extraTurn, captured, finished }
+  return { extraTurn, captured, finished, capturedTokens }
 }
 
 // ============================================================

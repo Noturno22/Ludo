@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowLeft,
@@ -19,7 +19,6 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { api } from "@/lib/api";
 import { useNavStore, useToast } from "@/lib/stores";
 import { cn } from "@/lib/utils";
-import type { WalletInfo } from "@/lib/types";
 
 interface Friend {
   id: string;
@@ -28,6 +27,7 @@ interface Friend {
   online: boolean;
   city: string;
   wins: number;
+  friendStatus?: string | null;
 }
 
 interface PendingRequest {
@@ -54,6 +54,8 @@ export default function FriendsScreen() {
   const [friends, setFriends] = useState<Friend[]>([]);
   const [pending, setPending] = useState<PendingRequest[]>([]);
   const [suggested, setSuggested] = useState<Friend[]>([]);
+  const [searchResults, setSearchResults] = useState<Friend[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [accepted, setAccepted] = useState<Set<string>>(new Set());
   const [rejected, setRejected] = useState<Set<string>>(new Set());
@@ -80,6 +82,47 @@ export default function FriendsScreen() {
   useEffect(() => {
     fetchFriends();
   }, []);
+
+  // Debounced search for the "Adicionar" tab — fetches from /api/users/search.
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fetchSearch = useCallback(
+    async (q: string) => {
+      setSearchLoading(true);
+      try {
+        const url = q
+          ? `/api/users/search?q=${encodeURIComponent(q)}`
+          : `/api/users/search`;
+        const res = await api<{ users: any[]; count: number }>(url);
+        setSearchResults(
+          (res.users || []).map((u) => ({
+            id: u.id,
+            username: u.username,
+            avatar: u.avatar,
+            online: !!u.isOnline,
+            city: u.city,
+            wins: u.totalWins,
+            friendStatus: u.friendStatus,
+          })),
+        );
+      } catch {
+        setSearchResults([]);
+      } finally {
+        setSearchLoading(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (tab !== "add") return;
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => {
+      fetchSearch(query);
+    }, query ? 250 : 0);
+    return () => {
+      if (searchTimer.current) clearTimeout(searchTimer.current);
+    };
+  }, [query, tab, fetchSearch]);
 
   async function challengeFriend(f: Friend) {
     try {
@@ -164,8 +207,13 @@ export default function FriendsScreen() {
     [friends, query],
   );
   const filteredSuggested = useMemo(
-    () => suggested.filter((f) => f.username.toLowerCase().includes(query.toLowerCase())),
-    [suggested, query],
+    () =>
+      tab === "add"
+        ? searchResults
+        : suggested.filter((f) =>
+            f.username.toLowerCase().includes(query.toLowerCase()),
+          ),
+    [suggested, query, tab, searchResults],
   );
 
   return (
@@ -186,6 +234,8 @@ export default function FriendsScreen() {
               ? friends.length
               : t.key === "pending"
               ? visiblePending.length
+              : tab === "add"
+              ? searchResults.length || suggested.length
               : suggested.length;
           return (
             <button
@@ -225,8 +275,17 @@ export default function FriendsScreen() {
 
       {/* Content */}
       {loading ? (
-        <div className="mt-6 flex items-center justify-center">
-          <Loader2 className="h-5 w-5 animate-spin text-gold" />
+        <div className="mt-4 space-y-2">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="glass flex items-center gap-3 rounded-2xl p-3">
+              <div className="skeleton h-10 w-10 rounded-full" />
+              <div className="flex-1 space-y-1.5">
+                <div className="skeleton h-3 w-28 rounded" />
+                <div className="skeleton h-2 w-24 rounded" />
+              </div>
+              <div className="skeleton h-7 w-16 rounded-md" />
+            </div>
+          ))}
         </div>
       ) : (
         <AnimatePresence mode="wait">
@@ -306,42 +365,55 @@ export default function FriendsScreen() {
               ))}
 
             {tab === "add" &&
-              (filteredSuggested.length === 0 ? (
+              (searchLoading && filteredSuggested.length === 0 ? (
+                <div className="mt-6 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin text-gold" /> A procurar jogadores...
+                </div>
+              ) : filteredSuggested.length === 0 ? (
                 <EmptyState
                   emoji="🔍"
                   title="Nenhum jogador encontrado"
                   hint="Tenta outro nome ou volta mais tarde."
                 />
               ) : (
-                filteredSuggested.map((f) => (
-                  <FriendRow
-                    key={f.id}
-                    friend={f}
-                    action={
-                      <Button
-                        size="sm"
-                        onClick={() => sendRequest(f)}
-                        disabled={sent.has(f.id)}
-                        variant="outline"
-                        className={
-                          sent.has(f.id)
-                            ? "border-emerald/40 text-emerald"
-                            : "border-gold/40 text-gold"
+                <>
+                  <p className="mb-1 px-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+                    {query
+                      ? `Resultados para "${query}" (${filteredSuggested.length})`
+                      : `Jogadores ativos (${filteredSuggested.length})`}
+                  </p>
+                  {filteredSuggested.map((f) => {
+                    const isFriend = f.friendStatus === "ACCEPTED";
+                    const isPending = f.friendStatus === "PENDING" || sent.has(f.id);
+                    return (
+                      <FriendRow
+                        key={f.id}
+                        friend={f}
+                        action={
+                          isFriend ? (
+                            <span className="flex items-center gap-1 rounded-full bg-emerald/15 px-2.5 py-1 text-[11px] font-semibold text-emerald">
+                              <Check className="h-3 w-3" /> Amigo
+                            </span>
+                          ) : isPending ? (
+                            <span className="flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-400">
+                              <Loader2 className="h-3 w-3" /> Pendente
+                            </span>
+                          ) : (
+                            <Button
+                              size="sm"
+                              onClick={() => sendRequest(f)}
+                              disabled={sent.has(f.id)}
+                              variant="outline"
+                              className="border-gold/40 text-gold hover:bg-gold/10"
+                            >
+                              <UserPlus className="h-3.5 w-3.5" /> Adicionar
+                            </Button>
+                          )
                         }
-                      >
-                        {sent.has(f.id) ? (
-                          <>
-                            <Check className="h-3.5 w-3.5" /> Enviado
-                          </>
-                        ) : (
-                          <>
-                            <UserPlus className="h-3.5 w-3.5" /> Adicionar
-                          </>
-                        )}
-                      </Button>
-                    }
-                  />
-                ))
+                      />
+                    );
+                  })}
+                </>
               ))}
           </motion.div>
         </AnimatePresence>

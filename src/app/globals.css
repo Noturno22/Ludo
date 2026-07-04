@@ -203,7 +203,22 @@
     min-height: 100vh;
     position: relative;
     background: var(--background);
-    box-shadow: 0 0 60px rgba(106, 13, 173, 0.15);
+    border-left: 1px solid rgba(255, 215, 0, 0.08);
+    border-right: 1px solid rgba(255, 215, 0, 0.08);
+    box-shadow:
+      0 0 0 1px rgba(255, 215, 0, 0.06),
+      0 12px 48px rgba(106, 13, 173, 0.25),
+      0 4px 16px rgba(0, 0, 0, 0.5);
+  }
+  @media (min-width: 768px) {
+    .mobile-frame {
+      border-radius: 28px;
+      margin-top: 16px;
+      margin-bottom: 16px;
+      min-height: calc(100vh - 32px);
+      overflow: hidden;
+      border: 1px solid rgba(255, 215, 0, 0.12);
+    }
   }
 
   /* Hide scrollbar */
@@ -397,6 +412,24 @@
   }
   .mini-dice > i.on {
     opacity: 1;
+  }
+
+  /* 3D dice perspective container */
+  .dice-3d-container {
+    perspective: 400px;
+    perspective-origin: center center;
+  }
+  .dice-3d-cube {
+    transform-style: preserve-3d;
+    position: relative;
+  }
+  .dice-face-3d {
+    position: absolute;
+    inset: 0;
+    backface-visibility: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 
   /* Particle sparkle for dice roll */

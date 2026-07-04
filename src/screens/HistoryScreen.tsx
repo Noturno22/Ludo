@@ -131,8 +131,41 @@ export default function HistoryScreen() {
 
   if (!games) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-gold" />
+      <div className="min-h-screen px-4 py-4">
+        <header className="flex items-center gap-3">
+          <button onClick={back} className="rounded-full p-1.5 hover:bg-white/5">
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+          <h1 className="text-xl font-bold">Histórico de Jogos</h1>
+        </header>
+        <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="glass rounded-2xl p-3">
+              <div className="skeleton h-4 w-4 rounded-full" />
+              <div className="skeleton mt-2 h-2 w-12 rounded" />
+              <div className="skeleton mt-1.5 h-5 w-16 rounded" />
+            </div>
+          ))}
+        </div>
+        <div className="no-scrollbar mt-4 flex gap-2 overflow-x-auto">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="skeleton h-8 w-20 rounded-full" />
+          ))}
+        </div>
+        <div className="mt-4 space-y-2">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="glass rounded-2xl p-3">
+              <div className="flex items-center gap-3">
+                <div className="skeleton h-10 w-10 rounded-full" />
+                <div className="flex-1 space-y-1.5">
+                  <div className="skeleton h-3 w-32 rounded" />
+                  <div className="skeleton h-2 w-24 rounded" />
+                </div>
+                <div className="skeleton h-3 w-12 rounded" />
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
