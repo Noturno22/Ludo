@@ -1,0 +1,222 @@
+// Não Te Irritas (LUDO) - Database Schema
+// Adaptado para SQLite (apostas com moeda virtual Kz)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  username      String   @unique
+  passwordHash  String
+  avatar        String   @default("🎲")
+  country       String   @default("Angola")
+  city          String   @default("Luanda")
+  kycStatus     String   @default("PENDING") // PENDING | SUBMITTED | VERIFIED | REJECTED
+  kycLevel      Int      @default(0)
+  riskScore     Float    @default(0.0)
+  totalWins     Int      @default(0)
+  totalLosses   Int      @default(0)
+  totalEarnings Float    @default(0)
+  isOnline      Boolean  @default(false)
+  lastActiveAt  DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  wallet        Wallet?
+  bets          Bet[]
+  transactions  Transaction[]
+  gameProfiles  GameProfile[]
+  roomsCreated  GameRoom[]     @relation("RoomCreator")
+  roomsJoined   RoomPlayer[]
+  chatMessages  ChatMessage[]
+  liveStreams   LiveStream[]   @relation("StreamCreator")
+  streamViewers StreamViewer[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+}
+
+model Wallet {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  balance       Float    @default(25000) // Kz inicial de boas-vindas
+  lockedBalance Float    @default(0)
+  currency      String   @default("Kz")
+  totalDeposited Float   @default(0)
+  totalWithdrawn Float   @default(0)
+  updatedAt     DateTime @updatedAt
+
+  transactions  Transaction[]
+}
+
+model GameRoom {
+  id            String   @id @default(cuid())
+  code          String   @unique // código de 6 dígitos para entrar
+  name          String
+  type          String   @default("CLASSIC") // CLASSIC | TOURNAMENT | PRIVATE | QUICK
+  betAmount     Float    @default(1000)
+  maxPlayers    Int      @default(4)
+  status        String   @default("WAITING") // WAITING | COUNTDOWN | PLAYING | FINISHED | ABANDONED
+  creatorId     String
+  creator       User     @relation("RoomCreator", fields: [creatorId], references: [id])
+  isPrivate     Boolean  @default(false)
+  password      String?
+  region        String   @default("Luanda")
+  winnerId      String?
+  prizePool     Float    @default(0)
+  durationSec   Int      @default(0)
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  players       RoomPlayer[]
+  bets          Bet[]
+  chatMessages  ChatMessage[]
+}
+
+model RoomPlayer {
+  id        String   @id @default(cuid())
+  roomId    String
+  room      GameRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  color     String   @default("red") // red | green | yellow | blue
+  position  Int      @default(0) // posição no tabuleiro (0-51 + home)
+  isReady   Boolean  @default(false)
+  isHost    Boolean  @default(false)
+  finishedAt DateTime?
+  createdAt DateTime @default(now())
+
+  @@unique([roomId, userId])
+}
+
+model Bet {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+  roomId        String?
+  room          GameRoom? @relation(fields: [roomId], references: [id])
+  selection     String   // ex: "RED_WINS", "PLAYER_1"
+  odds          Float    @default(1.5)
+  stake         Float
+  potentialWin  Float
+  actualWin     Float?
+  status        String   @default("PENDING") // PENDING | WON | LOST | VOID | CANCELLED
+  settledAt     DateTime?
+  createdAt     DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([roomId, status])
+}
+
+model Transaction {
+  id            String   @id @default(cuid())
+  walletId      String
+  wallet        Wallet   @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+  type          String   // DEPOSIT | WITHDRAWAL | BET_PLACEMENT | BET_SETTLEMENT | BONUS | ADJUSTMENT
+  amount        Float
+  balanceBefore Float
+  balanceAfter  Float
+  method        String?  // UNITEL | AFRICELL | BANK | VISA | MASTERCARD
+  reference     String?
+  status        String   @default("COMPLETED") // PENDING | COMPLETED | FAILED | REVERSED
+  metadata      String?
+  createdAt     DateTime @default(now())
+
+  @@index([walletId, createdAt])
+  @@index([userId, type])
+}
+
+model GameProfile {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  gameMode      String   @default("CLASSIC") // CLASSIC | TOURNAMENT | QUICK
+  rating        Int      @default(1000)
+  wins          Int      @default(0)
+  losses        Int      @default(0)
+  totalEarnings Float    @default(0)
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId, gameMode])
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  roomId    String
+  room      GameRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  content   String
+  type      String   @default("USER") // USER | SYSTEM | EMOTE
+  createdAt DateTime @default(now())
+
+  @@index([roomId, createdAt])
+}
+
+model LiveStream {
+  id          String   @id @default(cuid())
+  title       String
+  streamerId  String
+  streamer    User     @relation("StreamCreator", fields: [streamerId], references: [id])
+  roomId      String?
+  viewers     Int      @default(0)
+  isLive      Boolean  @default(true)
+  thumbnail   String   @default("🎲")
+  category    String   @default("LUDO")
+  tags        String   @default("")
+  createdAt   DateTime @default(now())
+  endedAt     DateTime?
+
+  viewersList StreamViewer[]
+}
+
+model StreamViewer {
+  id          String   @id @default(cuid())
+  streamId    String
+  stream      LiveStream @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  donation    Float    @default(0)
+  joinedAt    DateTime @default(now())
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  type      String   @default("INFO") // INFO | SUCCESS | WARNING | BET | GAME | SOCIAL
+  isRead    Boolean  @default(false)
+  metadata  String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, isRead, createdAt])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+  action      String
+  entityType  String
+  entityId    String
+  oldValue    String?
+  newValue    String?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([entityType, entityId])
+}

@@ -1,0 +1,1053 @@
+     1→# Não Te Irritas (LUDO) - Mobile Competitive Gaming Platform
+     2→
+     3→## 1. Project Overview
+     4→
+     5→**Não Te Irritas** is a professional-grade mobile competitive gaming platform designed for scalable real-time multiplayer gameplay with integrated real-money betting systems. The project targets aggressive scale (10k-100k+ concurrent users from launch) with enterprise-level architecture.
+     6→
+     7→### Core Pillars
+     8→- **Escalabilidade**: Horizontal scaling across all layers
+     9→- **Multiplayer em Tempo Real**: Low-latency competitive gameplay
+    10→- **Segurança**: Enterprise-grade financial security and anti-fraud
+    11→- **Apostas com Dinheiro Real**: Compliant betting infrastructure
+    12→- **Live Features**: Real-time notifications, leaderboards, and social features
+    13→- **Manutenção Profissional**: DevOps, monitoring, and observability
+    14→
+    15→---
+    16→
+    17→## 2. Technology Stack
+    18→
+    19→### Frontend (Mobile)
+    20→| Technology | Purpose |
+    21→|------------|---------|
+    22→| **Expo** | Cross-platform mobile development |
+    23→| **React Native** | Native mobile UI framework |
+    24→| **TypeScript** | Type-safe codebase |
+    25→| **React Navigation** | Navigation and routing |
+    26→| **Zustand** | Lightweight state management |
+    27→| **React Query** | Server state synchronization and caching |
+    28→
+    29→### Backend
+    30→| Technology | Purpose |
+    31→|------------|---------|
+    32→| **NestJS** | Modular backend framework |
+    33→| **Colyseus** | Real-time multiplayer game server |
+    34→| **PostgreSQL** | Primary relational database |
+    35→| **Redis** | Caching, sessions, pub/sub |
+    36→| **Prisma** | Type-safe ORM |
+    37→
+    38→---
+    39→
+    40→## 3. Architecture Overview
+    41→
+    42→```
+    43→┌─────────────────────────────────────────────────────────────────┐
+    44→│                        MOBILE CLIENTS                           │
+    45→│                    (iOS / Android via Expo)                     │
+    46→└─────────────────────────────────────────────────────────────────┘
+    47→                                │
+    48→                                ▼
+    49→┌─────────────────────────────────────────────────────────────────┐
+    50→│                      API GATEWAY (NestJS)                       │
+    51→│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────────┐    │
+    52→│  │   Auth   │  │   User   │  │  Betting │  │    Live      │    │
+    53→│  │  Service │  │  Service │  │  Service │  │   Service    │    │
+    54→│  └──────────┘  └──────────┘  └──────────┘  └──────────────┘    │
+    55→└─────────────────────────────────────────────────────────────────┘
+    56→         │                │           │              │
+    57→         ▼                ▼           ▼              ▼
+    58→┌─────────────┐  ┌─────────────┐ ┌──────────┐ ┌──────────────┐
+    59→│    Redis    │  │ PostgreSQL  │ │Colyseus  │ │   Payment    │
+    60→│   Cluster   │  │   Cluster   │ │ Cluster  │ │   Gateway    │
+    61→└─────────────┘  └─────────────┘ └──────────┘ └──────────────┘
+    62→```
+    63→
+    64→---
+    65→
+    66→## 4. Backend Architecture
+    67→
+    68→### 4.1 Module Structure
+    69→
+    70→```
+    71→src/
+    72→├── main.ts
+    73→├── app.module.ts
+    74→├── game/                          # Multiplayer Game Logic
+    75→│   ├── game.module.ts
+    76→│   ├── rooms/
+    77→│   │   ├── match.room.ts          # Standard matchmaking
+    78→│   │   ├── tournament.room.ts     # Tournament mode
+    79→│   │   └── custom-lobby.room.ts   # Private rooms
+    80→│   ├── handlers/
+    81→│   │   ├── player-movement.handler.ts
+    82→│   │   ├── combat.handler.ts
+    83→│   │   └── chat.handler.ts
+    84→│   └── state/
+    85→│       ├── game-state.ts
+    86→│       └── player-state.ts
+    87→├── betting/                       # Betting System (Isolated)
+    88→│   ├── betting.module.ts
+    89→│   ├── transactions/
+    90→│   │   ├── deposit.service.ts
+    91→│   │   ├── withdrawal.service.ts
+    92→│   │   └── bet-placement.service.ts
+    93→│   ├── odds/
+    94→│   │   ├── odds-calculation.service.ts
+    95→│   │   └── odds-feed.service.ts
+    96→│   ├── settlements/
+    97→│   │   └── settlement.service.ts
+    98→│   └── fraud/
+    99→│       ├── fraud-detection.service.ts
+   100→│       └── risk-scoring.service.ts
+   101→├── user/                          # User Management
+   102→│   ├── user.module.ts
+   103→│   ├── user.service.ts
+   104→│   ├── auth.service.ts
+   105→│   ├── wallet.service.ts
+   106→│   └── kyc/
+   107→│       ├── kyc.service.ts
+   108→│       └── verification.service.ts
+   109→├── payment/                       # Payment Integration
+   110→│   ├── payment.module.ts
+   111→│   ├── stripe/
+   112→│   │   └── stripe.service.ts
+   113→│   ├── paypal/
+   114→│   │   └── paypal.service.ts
+   115→│   └── payment.controller.ts
+   116→├── live/                          # Live Features
+   117→│   ├── live.module.ts
+   118→│   ├── notifications/
+   119→│   │   ├── push-notification.service.ts
+   120→│   │   └── websocket-notification.service.ts
+   121→│   ├── feeds/
+   122→│   │   └── live-feed.service.ts
+   123→│   └── leaderboards/
+   124→│       └── leaderboard.service.ts
+   125→├── realtime/                      # Real-time Infrastructure
+   126→│   ├── realtime.module.ts
+   127→│   ├── colyseus-gateway.ts
+   128→│   └── room-manager.service.ts
+   129→├── common/                        # Shared Resources
+   130→│   ├── guards/
+   131→│   │   ├── auth.guard.ts
+   132→│   │   ├── rate-limit.guard.ts
+   133→│   │   └── fraud-block.guard.ts
+   134→│   ├── interceptors/
+   135→│   │   ├── logging.interceptor.ts
+   136→│   │   └── transform.interceptor.ts
+   137→│   ├── filters/
+   138→│   │   └── http-exception.filter.ts
+   139→│   ├── decorators/
+   140→│   │   ├── current-user.decorator.ts
+   141→│   │   └── rate-limit.decorator.ts
+   142→│   └── dto/
+   143→│       ├── create-bet.dto.ts
+   144→│       └── user-profile.dto.ts
+   145→├── database/                      # Database Configuration
+   146→│   ├── database.module.ts
+   147→│   └── prisma/
+   148→│       └── prisma.service.ts
+   149→├── redis/                         # Redis Configuration
+   150→│   ├── redis.module.ts
+   151→│   └── redis.service.ts
+   152→├── monitoring/                    # Observability
+   153→│   ├── monitoring.module.ts
+   154→│   ├── metrics.service.ts
+   155→│   └── health-check.service.ts
+   156→└── config/                        # Configuration
+   157→    ├── config.module.ts
+   158→    └── environment.validation.ts
+   159→```
+   160→
+   161→### 4.2 Database Schema (Prisma)
+   162→
+   163→```prisma
+   164→// models/user.prisma
+   165→model User {
+   166→  id            String    @id @default(uuid())
+   167→  email         String    @unique
+   168→  username      String    @unique
+   169→  passwordHash  String
+   170→  kycStatus     KycStatus @default(PENDING)
+   171→  kycLevel      Int       @default(0)
+   172→  riskScore     Float     @default(0.0)
+   173→  createdAt     DateTime  @default(now())
+   174→  updatedAt     DateTime  @updatedAt
+   175→
+   176→  wallet        Wallet?
+   177→  bets          Bet[]
+   178→  transactions  Transaction[]
+   179→  gameProfiles  GameProfile[]
+   180→  sessions      Session[]
+   181→}
+   182→
+   183→enum KycStatus {
+   184→  PENDING
+   185→  SUBMITTED
+   186→  VERIFIED
+   187→  REJECTED
+   188→  SUSPENDED
+   189→}
+   190→
+   191→// models/wallet.prisma
+   192→model Wallet {
+   193→  id            String   @id @default(uuid())
+   194→  userId        String   @unique
+   195→  user          User     @relation(fields: [userId], references: [id])
+   196→  balance       Decimal  @default(0)
+   197→  lockedBalance Decimal  @default(0)  // funds in pending bets
+   198→  currency      String   @default("USD")
+   199→  updatedAt     DateTime @updatedAt
+   200→
+   201→  transactions  Transaction[]
+   202→}
+   203→
+   204→// models/bet.prisma
+   205→model Bet {
+   206→  id            String      @id @default(uuid())
+   207→  userId        String
+   208→  user          User        @relation(fields: [userId], references: [id])
+   209→  eventId       String
+   210→  marketId      String
+   211→  selectionId   String
+   212→  odds          Decimal
+   213→  stake         Decimal
+   214→  potentialWin  Decimal
+   215→  actualWin     Decimal?
+   216→  status        BetStatus   @default(PENDING)
+   217→  settledAt     DateTime?
+   218→  createdAt     DateTime    @default(now())
+   219→
+   220→  @@index([userId, createdAt])
+   221→  @@index([eventId, status])
+   222→}
+   223→
+   224→enum BetStatus {
+   225→  PENDING
+   226→  WON
+   227→  LOST
+   228→  VOID
+   229→  CANCELLED
+   230→}
+   231→
+   232→// models/transaction.prisma
+   233→model Transaction {
+   234→  id            String          @id @default(uuid())
+   235→  walletId      String
+   236→  wallet        Wallet          @relation(fields: [walletId], references: [id])
+   237→  userId        String
+   238→  user          User            @relation(fields: [userId], references: [id])
+   239→  type          TransactionType
+   240→  amount        Decimal
+   241→  balanceBefore Decimal
+   242→  balanceAfter  Decimal
+   243→  reference     String?         // external payment reference
+   244→  metadata      Json?
+   245→  createdAt     DateTime        @default(now())
+   246→
+   247→  @@index([walletId, createdAt])
+   248→  @@index([userId, type])
+   249→}
+   250→
+   251→enum TransactionType {
+   252→  DEPOSIT
+   253→  WITHDRAWAL
+   254→  BET_PLACEMENT
+   255→  BET_SETTLEMENT
+   256→  BONUS
+   257→  ADJUSTMENT
+   258→}
+   259→
+   260→// models/game-profile.prisma
+   261→model GameProfile {
+   262→  id            String   @id @default(uuid())
+   263→  userId        String
+   264→  user          User     @relation(fields: [userId], references: [id])
+   265→  gameMode      String
+   266→  rating        Float    @default(1000)
+   267→  wins          Int      @default(0)
+   268→  losses        Int      @default(0)
+   269→  totalEarnings Decimal @default(0)
+   270→  updatedAt     DateTime @updatedAt
+   271→
+   272→  @@unique([userId, gameMode])
+   273→}
+   274→
+   275→// models/session.prisma
+   276→model Session {
+   277→  id            String   @id @default(uuid())
+   278→  userId        String
+   279→  user          User     @relation(fields: [userId], references: [id])
+   280→  deviceFinger  String
+   281→  ipAddress     String
+   282→  userAgent     String
+   283→  lastActiveAt  DateTime @default(now())
+   284→  createdAt     DateTime @default(now())
+   285→
+   286→  @@index([userId])
+   287→  @@index([deviceFinger])
+   288→}
+   289→
+   290→// models/audit-log.prisma
+   291→model AuditLog {
+   292→  id          String   @id @default(uuid())
+   293→  userId      String?
+   294→  action      String
+   295→  entityType  String
+   296→  entityId    String
+   297→  oldValue    Json?
+   298→  newValue    Json?
+   299→  ipAddress   String?
+   300→  createdAt   DateTime @default(now())
+   301→
+   302→  @@index([userId, createdAt])
+   303→  @@index([entityType, entityId])
+   304→}
+   305→```
+   306→
+   307→---
+   308→
+   309→## 5. Real-Time Multiplayer (Colyseus)
+   310→
+   311→### 5.1 Room Architecture
+   312→
+   313→```typescript
+   314→// rooms/match.room.ts
+   315→import { Room, Client, ServerError } from "colyseus";
+   316→import { GameState, PlayerState } from "../state/game-state";
+   317→
+   318→export class MatchRoom extends Room<GameState> {
+   319→  maxClients = 10;
+   320→  minClients = 2;
+   321→  tickRate = 60; // 60Hz for fast-paced gameplay
+   322→
+   323→  onCreate(options: any) {
+   324→    this.setState(new GameState());
+   325→    this.registerMessageHandlers();
+   326→    this.setSimulationInterval(() => this.update(), 1000 / this.tickRate);
+   327→  }
+   328→
+   329→  onJoin(client: Client, options: any) {
+   330→    const player = new PlayerState();
+   331→    player.id = client.sessionId;
+   332→    player.name = options.displayName;
+   333→    player.position = this.getSpawnPosition();
+   334→    this.state.players.set(client.sessionId, player);
+   335→    
+   336→    // Broadcast to existing players
+   337→    this.broadcast("player:joined", { 
+   338→      playerId: client.sessionId,
+   339→      playerCount: this.state.players.size 
+   340→    });
+   341→  }
+   342→
+   343→  onLeave(client: Client, consented: boolean) {
+   344→    const player = this.state.players.get(client.sessionId);
+   345→    if (player) {
+   346→      player.connected = false;
+   347→      this.state.players.delete(client.sessionId);
+   348→    }
+   349→    
+   350→    this.broadcast("player:left", { 
+   351→      playerId: client.sessionId,
+   352→      playerCount: this.state.players.size 
+   353→    });
+   354→  }
+   355→
+   356→  onDispose() {
+   357→    // Trigger settlement if game was in progress
+   358→    if (this.state.gameStatus === "playing") {
+   359→      this.settleMatch();
+   360→    }
+   361→  }
+   362→
+   363→  private registerMessageHandlers() {
+   364→    this.onMessage("player:move", (client, data) => {
+   365→      const player = this.state.players.get(client.sessionId);
+   366→      if (player) {
+   367→        player.position = data.position;
+   368→        player.rotation = data.rotation;
+   369→      }
+   370→    });
+   371→
+   372→    this.onMessage("player:action", (client, data) => {
+   373→      this.handlePlayerAction(client, data);
+   374→    });
+   375→
+   376→    this.onMessage("match:start", (client) => {
+   377→      if (this.state.hostId === client.sessionId) {
+   378→        this.startMatch();
+   379→      }
+   380→    });
+   381→  }
+   382→
+   383→  private startMatch() {
+   384→    this.state.gameStatus = "countdown";
+   385→    this.state.countdownStart = Date.now();
+   386→    
+   387→    // 3 second countdown
+   388→    setTimeout(() => {
+   389→      this.state.gameStatus = "playing";
+   390→      this.broadcast("match:started", {});
+   391→    }, 3000);
+   392→  }
+   393→
+   394→  private handlePlayerAction(client: Client, data: any) {
+   395→    // Process combat, abilities, etc.
+   396→    // Validate on server to prevent cheating
+   397→  }
+   398→}
+   399→```
+   400→
+   401→### 5.2 Scaling Strategy
+   402→
+   403→```
+   404→                    ┌─────────────────┐
+   405→                    │   Load Balancer │
+   406→                    │   (Game Router) │
+   407→                    └────────┬────────┘
+   408→                             │
+   409→         ┌───────────────────┼───────────────────┐
+   410→         │                   │                   │
+   411→         ▼                   ▼                   ▼
+   412→┌─────────────┐     ┌─────────────┐     ┌─────────────┐
+   413→│  Colyseus   │     │  Colyseus   │     │  Colyseus   │
+   414→│  Process 1  │     │  Process 2  │     │  Process N  │
+   415→│  (Region:   │     │  (Region:   │     │  (Region:   │
+   416→│   US-East)  │     │   EU-West)  │     │   Asia)     │
+   417→└─────────────┘     └─────────────┘     └─────────────┘
+   418→         │                   │                   │
+   419→         └───────────────────┴───────────────────┘
+   420→                             │
+   421→                    ┌────────┴────────┐
+   422→                    │      Redis      │
+   423→                    │   (Pub/Sub +    │
+   424→                    │    Presence)    │
+   425→                    └─────────────────┘
+   426→```
+   427→
+   428→---
+   429→
+   430→## 6. Betting System
+   431→
+   432→### 6.1 Bet Placement Flow
+   433→
+   434→```typescript
+   435→// betting/transactions/bet-placement.service.ts
+   436→@Injectable()
+   437→export class BetPlacementService {
+   438→  constructor(
+   439→    private prisma: PrismaService,
+   440→    private walletService: WalletService,
+   441→    private fraudDetection: FraudDetectionService,
+   442→    private oddsService: OddsFeedService,
+   443→    private auditLog: AuditLogService,
+   444→  ) {}
+   445→
+   446→  async placeBet(userId: string, betData: CreateBetDto): Promise<Bet> {
+   447→    // 1. Rate limiting check
+   448→    await this.checkRateLimit(userId);
+   449→
+   450→    // 2. Validate odds haven't changed significantly
+   451→    const currentOdds = await this.oddsService.getCurrentOdds(betData.eventId, betData.selectionId);
+   452→    if (!this.oddsService.isOddsValid(betData.odds, currentOdds)) {
+   453→      throw new BetError('ODDS_CHANGED', 'Odds have been updated. Please refresh.');
+   454→    }
+   455→
+   456→    // 3. Fraud/risk check
+   457→    const fraudResult = await this.fraudDetection.evaluate({
+   458→      userId,
+   459→      amount: betData.stake,
+   460→      eventType: 'BET_PLACEMENT',
+   461→    });
+   462→    
+   463→    if (fraudResult.block) {
+   464→      await this.auditLog.logFraudBlock(userId, fraudResult);
+   465→      throw new BetError('BLOCKED', 'Bet placement temporarily unavailable.');
+   466→    }
+   467→
+   468→    // 4. Transaction with locking
+   469→    return await this.prisma.$transaction(async (tx) => {
+   470→      // Lock wallet row
+   471→      const wallet = await tx.wallet.findUnique({
+   472→        where: { userId },
+   473→      });
+   474→
+   475→      const availableBalance = wallet.balance.minus(wallet.lockedBalance);
+   476→      if (availableBalance.lessThan(betData.stake)) {
+   477→        throw new BetError('INSUFFICIENT_FUNDS', 'Insufficient balance.');
+   478→      }
+   479→
+   480→      // Create pending bet
+   481→      const bet = await tx.bet.create({
+   482→        data: {
+   483→          userId,
+   484→          eventId: betData.eventId,
+   485→          marketId: betData.marketId,
+   486→          selectionId: betData.selectionId,
+   487→          odds: betData.odds,
+   488→          stake: betData.stake,
+   489→          potentialWin: betData.stake.mul(betData.odds),
+   490→          status: 'PENDING',
+   491→        },
+   492→      });
+   493→
+   494→      // Lock funds in wallet
+   495→      await tx.wallet.update({
+   496→        where: { id: wallet.id },
+   497→        data: { 
+   498→          lockedBalance: wallet.lockedBalance.plus(betData.stake) 
+   499→        },
+   500→      });
+   501→
+   502→      // Create transaction record
+   503→      await tx.transaction.create({
+   504→        data: {
+   505→          walletId: wallet.id,
+   506→          userId,
+   507→          type: 'BET_PLACEMENT',
+   508→          amount: betData.stake.negated(),
+   509→          balanceBefore: wallet.balance,
+   510→          balanceAfter: wallet.balance,
+   511→          metadata: { betId: bet.id },
+   512→        },
+   513→      });
+   514→
+   515→      return bet;
+   516→    });
+   517→  }
+   518→}
+   519→```
+   520→
+   521→### 6.2 Fraud Detection Rules
+   522→
+   523→```typescript
+   524→// betting/fraud/fraud-detection.service.ts
+   525→interface FraudRule {
+   526→  name: string;
+   527→  check: (context: FraudContext) => Promise<FraudResult>;
+   528→  severity: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+   529→}
+   530→
+   531→const fraudRules: FraudRule[] = [
+   532→  {
+   533→    name: 'VELOCITY_CHECK',
+   534→    severity: 'MEDIUM',
+   535→    check: async (ctx) => {
+   536→      const recentBets = await this.redis.get(`velocity:${ctx.userId}`);
+   537→      if (recentBets > 10) {
+   538→        return { blocked: true, reason: 'Too many bets per minute' };
+   539→      }
+   540→      return { blocked: false };
+   541→    },
+   542→  },
+   543→  {
+   544→    name: 'AMOUNT_THRESHOLD',
+   545→    severity: 'HIGH',
+   546→    check: async (ctx) => {
+   547→      const user = await this.prisma.user.findUnique({ where: { id: ctx.userId } });
+   548→      const wallet = await this.prisma.wallet.findUnique({ where: { userId: ctx.userId } });
+   549→      
+   550→      if (ctx.amount.greaterThan(wallet.balance.mul(0.5))) {
+   551→        return { blocked: true, reason: 'Bet exceeds 50% of wallet' };
+   552→      }
+   553→      return { blocked: false };
+   554→    },
+   555→  },
+   556→  {
+   557→    name: 'GEO_ANOMALY',
+   558→    severity: 'HIGH',
+   559→    check: async (ctx) => {
+   560→      const session = await this.prisma.session.findFirst({
+   561→        where: { userId: ctx.userId },
+   562→        orderBy: { lastActiveAt: 'desc' },
+   563→      });
+   564→      
+   565→      if (session && session.ipAddress !== ctx.ipAddress) {
+   566→        const geoDiff = await this.geoService.isSuspicious(session.ipAddress, ctx.ipAddress);
+   567→        if (geoDiff) {
+   568→          return { blocked: true, reason: 'Geographic inconsistency detected' };
+   569→        }
+   570→      }
+   571→      return { blocked: false };
+   572→    },
+   573→  },
+   574→];
+   575→```
+   576→
+   577→---
+   578→
+   579→## 7. Security Architecture
+   580→
+   581→### 7.1 Security Layers
+   582→
+   583→```
+   584→┌─────────────────────────────────────────────────────────┐
+   585→│                    Layer 1: Network                      │
+   586→│            WAF (Cloudflare/AWS Shield)                   │
+   587→│         DDoS Protection + Rate Limiting                  │
+   588→└─────────────────────────────────────────────────────────┘
+   589→                            │
+   590→┌─────────────────────────────────────────────────────────┐
+   591→│                 Layer 2: Transport                       │
+   592→│              TLS 1.3 everywhere                          │
+   593→│         Certificate Pinning (Mobile)                     │
+   594→└─────────────────────────────────────────────────────────┘
+   595→                            │
+   596→┌─────────────────────────────────────────────────────────┐
+   597→│                    Layer 3: API                          │
+   598→│    JWT + Refresh Tokens + Device Fingerprinting          │
+   599→│        Rate Limiting per User/IP/Endpoint               │
+   600→│              Input Validation + Sanitization            │
+   601→└─────────────────────────────────────────────────────────┘
+   602→                            │
+   603→┌─────────────────────────────────────────────────────────┐
+   604→│                Layer 4: Business Logic                   │
+   605→│     Fraud Detection + KYC Checks + Risk Scoring          │
+   606→│          Role-Based Access Control (RBAC)                │
+   607→│              Audit Logging (Immutable)                   │
+   608→└─────────────────────────────────────────────────────────┘
+   609→                            │
+   610→┌─────────────────────────────────────────────────────────┐
+   611→│                Layer 5: Data                             │
+   612→│      AES-256-GCM Encryption at Rest                       │
+   613→│       Tokenization for Payment Data (PCI)                │
+   614→│         Database Field-Level Encryption                  │
+   615→└─────────────────────────────────────────────────────────┘
+   616→```
+   617→
+   618→### 7.2 Authentication Flow
+   619→
+   620→```typescript
+   621→// user/auth.service.ts
+   622→@Injectable()
+   623→export class AuthService {
+   624→  constructor(
+   625→    private prisma: PrismaService,
+   626→    private jwtService: JwtService,
+   627→    private redis: RedisService,
+   628→  ) {}
+   629→
+   630→  async validateUser(email: string, password: string): Promise<JwtPayload> {
+   631→    const user = await this.prisma.user.findUnique({ where: { email } });
+   632→    
+   633→    if (!user || !await bcrypt.compare(password, user.passwordHash)) {
+   634→      throw new UnauthorizedException('Invalid credentials');
+   635→    }
+   636→
+   637→    // Check if account is suspended
+   638→    if (user.kycStatus === 'SUSPENDED') {
+   639→      throw new UnauthorizedException('Account suspended');
+   640→    }
+   641→
+   642→    return {
+   643→      sub: user.id,
+   644→      email: user.email,
+   645→      kycLevel: user.kycLevel,
+   646→    };
+   647→  }
+   648→
+   649→  async generateTokens(payload: JwtPayload, deviceInfo: DeviceInfo): Promise<TokenPair> {
+   650→    const accessToken = this.jwtService.sign(payload, { expiresIn: '15m' });
+   651→    const refreshToken = this.jwtService.sign(
+   652→      { ...payload, type: 'refresh', deviceId: deviceInfo.fingerprint },
+   653→      { expiresIn: '7d' }
+   654→    );
+   655→
+   656→    // Store refresh token in Redis with TTL
+   657→    await this.redis.set(
+   658→      `refresh:${payload.sub}:${deviceInfo.fingerprint}`,
+   659→      refreshToken,
+   660→      'EX',
+   661→      7 * 24 * 60 * 60
+   662→    );
+   663→
+   664→    return { accessToken, refreshToken };
+   665→  }
+   666→}
+   667→```
+   668→
+   669→---
+   670→
+   671→## 8. Caching Strategy (Redis)
+   672→
+   673→### 8.1 Key Patterns
+   674→
+   675→| Pattern | Purpose | TTL | Example |
+   676→|---------|---------|-----|---------|
+   677→| `session:{userId}` | User session data | 24h | `session:user123` |
+   678→| `game:{roomId}:state` | Live game state snapshot | 5min | `game:room456:state` |
+   679→| `odds:{eventId}:{selectionId}` | Current betting odds | 10s | `odds:event789:sel001` |
+   680→| `lb:{gameMode}:{period}` | Leaderboard sorted set | 1min | `lb:1v1:daily` |
+   681→| `rate:{ip}:{endpoint}` | Rate limit counters | 1min | `rate:192.168.1.1:/api/bet` |
+   682→| `user:{id}:profile` | Cached user profile | 5min | `user:user123:profile` |
+   683→| `fraud:{userId}:score` | Fraud risk score cache | 1h | `fraud:user123:score` |
+   684→
+   685→### 8.2 Redis Streams for Real-Time Feeds
+   686→
+   687→```typescript
+   688→// live/feeds/live-feed.service.ts
+   689→@Injectable()
+   690→export class LiveFeedService {
+   691→  constructor(private redis: RedisService) {}
+   692→
+   693→  async publishBetUpdate(data: BetUpdateEvent) {
+   694→    await this.redis.xadd(
+   695→      'bet:feed',
+   696→      '*',
+   697→      'type', 'BET_PLACED',
+   698→      'userId', data.userId,
+   699→      'eventId', data.eventId,
+   700→      'amount', data.amount.toString(),
+   701→      'timestamp', Date.now().toString()
+   702→    );
+   703→  }
+   704→
+   705→  async subscribeToBetFeed(groupId: string) {
+   706→    await this.redis.xgroup('CREATE', 'bet:feed', groupId, '0', 'MKSTREAM');
+   707→    
+   708→    while (true) {
+   709→      const messages = await this.redis.xreadgroup(
+   710→        'GROUP', 'bet:feed', groupId,
+   711→        'COUNT', 100,
+   712→        'BLOCK', 5000,
+   713→        'STREAMS', 'bet:feed', '>'
+   714→      );
+   715→      
+   716→      if (messages) {
+   717→        for (const [stream, entries] of messages) {
+   718→          for (const [id, fields] of entries) {
+   719→            await this.processBetUpdate(fields);
+   720→            await this.redis.xack('bet:feed', groupId, id);
+   721→          }
+   722→        }
+   723→      }
+   724→    }
+   725→  }
+   726→}
+   727→```
+   728→
+   729→---
+   730→
+   731→## 9. Monitoring & Observability
+   732→
+   733→### 9.1 Metrics Dashboard (Prometheus + Grafana)
+   734→
+   735→```yaml
+   736→# Metrics to track
+   737→game_metrics:
+   738→  - colyseus_rooms_active
+   739→  - colyseus_players_connected
+   740→  - game_match_duration
+   741→  - game_tick_latency
+   742→
+   743→betting_metrics:
+   744→  - bets_placed_total
+   745→  - bets_settled_total
+   746→  - bet_volume_usd
+   747→  - bet_processing_time_ms
+   748→  - fraud_blocks_total
+   749→  - chargeback_rate
+   750→
+   751→financial_metrics:
+   752→  - deposits_total
+   753→  - withdrawals_total
+   754→  - wallet_balance_total
+   755→  - transaction_failure_rate
+   756→  - chargeback_rate
+   757→
+   758→infrastructure_metrics:
+   759→  - api_request_duration_seconds
+   760→  - database_query_duration_seconds
+   761→  - redis_operation_duration_seconds
+   762→  - cpu_usage_percent
+   763→  - memory_usage_percent
+   764→```
+   765→
+   766→### 9.2 Alert Rules
+   767→
+   768→```yaml
+   769→alerts:
+   770→  - name: HighBetFailureRate
+   771→    condition: bet_failure_rate > 0.05 for 5m
+   772→    severity: critical
+   773→    action: page-on-call
+   774→    
+   775→  - name: FraudSpike
+   776→    condition: fraud_block_rate > increase(3x) for 10m
+   777→    severity: high
+   778→    action: slack-alert-fraud-team
+   779→    
+   780→  - name: HighLatency
+   781→    condition: p99_request_duration > 2000ms for 5m
+   782→    severity: medium
+   783→    action: slack-alert-devops
+   784→    
+   785→  - name: RedisMemoryHigh
+   786→    condition: redis_memory_percent > 80 for 10m
+   787→    severity: medium
+   788→    action: email-alert-oncall
+   789→    
+   790→  - name: NewUserSpike
+   791→    condition: new_users > 3x baseline for 15m
+   792→    severity: low
+   793→    action: log-for-review
+   794→```
+   795→
+   796→---
+   797→
+   798→## 10. Compliance & Legal
+   799→
+   800→### 10.1 Requirements for Real-Money Betting
+   801→
+   802→| Requirement | Implementation |
+   803→|-------------|----------------|
+   804→| **Gambling License** | Malta Gaming Authority / UK Gambling Commission / Curacao eGaming |
+   805→| **KYC (Know Your Customer)** | Identity verification via Jumio/Onfido, age verification 18+ |
+   806→| **AML (Anti-Money Laundering)** | Transaction monitoring, SAR filing, CTR reports |
+   807→| **PCI-DSS Level 1** | Tokenization, encryption, quarterly audits |
+   808→| **GDPR Compliance** | Data minimization, right to erasure, consent management |
+   809→| **Segregated Funds** | Player funds separated from operational funds |
+   810→| **Fair Gaming** | RNG certification, game integrity verification |
+   811→
+   812→### 10.2 Audit Trail
+   813→
+   814→All financial transactions must be logged immutably:
+   815→
+   816→```typescript
+   817→// common/audit-log.service.ts
+   818→@Injectable()
+   819→export class AuditLogService {
+   820→  constructor(private prisma: PrismaService) {}
+   821→
+   822→  async log(params: {
+   823→    userId?: string;
+   824→    action: string;
+   825→    entityType: string;
+   826→    entityId: string;
+   827→    oldValue?: any;
+   828→    newValue?: any;
+   829→    ipAddress?: string;
+   830→  }) {
+   831→    await this.prisma.auditLog.create({
+   832→      data: {
+   833→        userId: params.userId,
+   834→        action: params.action,
+   835→        entityType: params.entityType,
+   836→        entityId: params.entityId,
+   837→        oldValue: params.oldValue,
+   838→        newValue: params.newValue,
+   839→        ipAddress: params.ipAddress,
+   840→      },
+   841→    });
+   842→  }
+   843→}
+   844→```
+   845→
+   846→---
+   847→
+   848→## 11. Development Roadmap
+   849→
+   850→### Phase 1: MVP (Months 1-3)
+   851→- [ ] Core user authentication (email, social)
+   852→- [ ] Basic KYC flow (identity verification)
+   853→- [ ] Virtual wallet (no real money yet)
+   854→- [ ] Simple 1v1 matchmaking room
+   855→- [ ] Basic betting UI with virtual currency
+   856→- [ ] Leaderboards
+   857→
+   858→### Phase 2: Real Money Beta (Months 4-6)
+   859→- [ ] Payment gateway integration (Stripe)
+   860→- [ ] Deposit/withdrawal flows
+   861→- [ ] Real odds calculation
+   862→- [ ] Basic fraud detection rules
+   863→- [ ] Tournament rooms
+   864→
+   865→### Phase 3: Compliance & Launch (Months 7-9)
+   866→- [ ] Gambling license acquisition
+   867→- [ ] Full KYC/AML implementation
+   868→- [ ] PCI-DSS compliance audit
+   869→- [ ] Advanced fraud detection (ML)
+   870→- [ ] Push notifications
+   871→- [ ] Public launch
+   872→
+   873→### Phase 4: Scale (Months 10-12)
+   874→- [ ] Multi-region deployment
+   875→- [ ] Colyseus cluster scaling
+   876→- [ ] Advanced analytics
+   877→- [ ] Tournament system
+   878→- [ ] Referral program
+   879→- [ ] VIP program
+   880→
+   881→---
+   882→
+   883→## 12. Project Structure (File Tree)
+   884→
+   885→```
+   886→nao-te-irritas/
+   887→├── README.md
+   888→├── package.json
+   889→├── tsconfig.json
+   890→├── docker-compose.yml
+   891→├── Dockerfile
+   892→├── .env.example
+   893→├── .eslintrc.js
+   894→├── .prettierrc
+   895→│
+   896→├── apps/
+   897→│   ├── mobile/                    # Expo/React Native app
+   898→│   │   ├── app/
+   899→│   │   │   ├── (tabs)/
+   900→│   │   │   │   ├── index.tsx      # Home/Feed
+   901→│   │   │   │   ├── play.tsx       # Game modes
+   902→│   │   │   │   ├── bets.tsx       # Betting interface
+   903→│   │   │   │   └── profile.tsx    # User profile
+   904→│   │   │   ├── _layout.tsx
+   905→│   │   │   └── +html.tsx
+   906→│   │   ├── src/
+   907→│   │   │   ├── components/
+   908→│   │   │   ├── hooks/
+   909→│   │   │   ├── services/
+   910→│   │   │   ├── stores/
+   911→│   │   │   ├── types/
+   912→│   │   │   └── utils/
+   913→│   │   ├── app.json
+   914→│   │   └── package.json
+   915→│   │
+   916→│   └── api/                       # NestJS backend
+   917→│       ├── src/
+   918→│       │   ├── game/
+   919→│       │   ├── betting/
+   920→│       │   ├── user/
+   921→│       │   ├── payment/
+   922→│       │   ├── live/
+   923→│       │   ├── realtime/
+   924→│       │   ├── common/
+   925→│       │   ├── database/
+   926→│       │   ├── redis/
+   927→│       │   ├── monitoring/
+   928→│       │   ├── config/
+   929→│       │   ├── app.module.ts
+   930→│       │   └── main.ts
+   931→│       ├── prisma/
+   932→│       │   ├── schema.prisma
+   933→│       │   └── migrations/
+   934→│       ├── test/
+   935→│       └── package.json
+   936→│
+   937→├── packages/
+   938→│   ├── shared/                    # Shared types/utils
+   939→│   │   ├── types/
+   940→│   │   ├── constants/
+   941→│   │   └── utils/
+   942→│   │
+   943→│   └── config/                    # Shared configs
+   944→│       ├── eslint/
+   945→│       └── typescript/
+   946→│
+   947→├── infrastructure/
+   948→│   ├── k8s/                       # Kubernetes manifests
+   949→│   │   ├── api/
+   950→│   │   ├── colyseus/
+   951→│   │   ├── redis/
+   952→│   │   └── postgres/
+   953→│   │
+   954→│   ├── terraform/                 # Cloud infrastructure
+   955→│   │   ├── main.tf
+   956→│   │   ├── variables.tf
+   957→│   │   └── outputs.tf
+   958→│   │
+   959→│   └── monitoring/
+   960→│       ├── prometheus/
+   961→│       └── grafana/
+   962→│
+   963→├── scripts/
+   964→│   ├── db-reset.sh
+   965→│   ├── generate-types.ts
+   966→│   └── load-test.js
+   967→│
+   968→└── docs/
+   969→    ├── api/
+   970→    ├── architecture/
+   971→    └── runbooks/
+   972→```
+   973→
+   974→---
+   975→
+   976→## 13. Getting Started
+   977→
+   978→### Prerequisites
+   979→- Node.js 20+
+   980→- Docker & Docker Compose
+   981→- pnpm (package manager)
+   982→- Expo CLI
+   983→- PostgreSQL 15+
+   984→- Redis 7+
+   985→
+   986→### Local Development
+   987→
+   988→```bash
+   989→#repository
+   990→ https://github.com/Noturno22/Ludo
+   991→
+   992→
+   993→# Install dependencies
+   994→pnpm install
+   995→
+   996→# Start infrastructure
+   997→docker-compose up -d postgres redis
+   998→
+   999→# Setup database
+  1000→cd apps/api
+  1001→pnpm prisma migrate dev
+  1002→pnpm prisma generate
+  1003→
+  1004→# Start API
+  1005→pnpm start:dev
+  1006→
+  1007→# Start Mobile (separate terminal)
+  1008→cd apps/mobile
+  1009→pnpm start
+  1010→```
+  1011→
+  1012→### Environment Variables
+  1013→
+  1014→```bash
+  1015→# apps/api/.env
+  1016→DATABASE_URL="postgresql://postgres:postgres@localhost:5432/naoteirritas"
+  1017→REDIS_URL="redis://localhost:6379"
+  1018→JWT_SECRET="your-super-secret-jwt-key"
+  1019→JWT_REFRESH_SECRET="your-super-secret-refresh-key"
+  1020→STRIPE_SECRET_KEY="sk_test_..."
+  1021→STRIPE_WEBHOOK_SECRET="whsec_..."
+  1022→JWT_ISSUER="https://api.naoteirritas.com"
+  1023→FRONTEND_URL="http://localhost:3000"
+  1024→```
+  1025→
+  1026→---
+  1027→
+  1028→## 14. Contributing
+  1029→
+  1030→1. Fork the repository
+  1031→2. Create your feature branch (`git checkout -b feature/amazing-feature`)
+  1032→3. Commit your changes (`git commit -m 'Add amazing feature'`)
+  1033→4. Push to the branch (`git push origin feature/amazing-feature`)
+  1034→5. Open a Pull Request
+  1035→
+  1036→### Code Standards
+  1037→- TypeScript strict mode enabled
+  1038→- ESLint + Prettier for code formatting
+  1039→- Jest for unit tests
+  1040→- Playwright for E2E tests
+  1041→- Minimum 80% code coverage for new features
+  1042→
+  1043→---
+  1044→
+  1045→## 15. License
+  1046→
+  1047→This project is proprietary and confidential. All rights reserved.
+  1048→
+  1049→---
+  1050→
+  1051→*Last updated: May 2026*
+  1052→*Version: 1.0.0*
+  1053→
