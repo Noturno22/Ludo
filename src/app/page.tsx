@@ -38,6 +38,11 @@ import TransactionsScreen from "@/screens/TransactionsScreen";
 import BetsScreen from "@/screens/BetsScreen";
 import NotificationsScreen from "@/screens/NotificationsScreen";
 import KycScreen from "@/screens/KycScreen";
+import TournamentScreen from "@/screens/TournamentScreen";
+import FriendsScreen from "@/screens/FriendsScreen";
+import HistoryScreen from "@/screens/HistoryScreen";
+import SettingsScreen from "@/screens/SettingsScreen";
+import AchievementsScreen from "@/screens/AchievementsScreen";
 
 const NO_NAV_SCREENS: Screen[] = ["splash", "login", "game", "game-room", "chat", "live-viewer"];
 
@@ -94,10 +99,10 @@ export default function App() {
         <AnimatePresence mode="wait">
           <motion.div
             key={screen}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
+            initial={{ opacity: 0, y: 14, x: 6 }}
+            animate={{ opacity: 1, y: 0, x: 0 }}
+            exit={{ opacity: 0, y: -10, x: -4 }}
+            transition={{ duration: 0.26, ease: "easeOut" }}
           >
             {renderScreen(screen)}
           </motion.div>
@@ -148,6 +153,16 @@ export default function App() {
         return <NotificationsScreen />;
       case "kyc":
         return <KycScreen />;
+      case "tournament":
+        return <TournamentScreen />;
+      case "friends":
+        return <FriendsScreen />;
+      case "history":
+        return <HistoryScreen />;
+      case "settings":
+        return <SettingsScreen />;
+      case "achievements":
+        return <AchievementsScreen />;
       default:
         return <LoginScreen />;
     }

@@ -39,14 +39,26 @@ export default function LiveScreen() {
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-10">
-          <Loader2 className="h-6 w-6 animate-spin text-gold" />
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="glass overflow-hidden rounded-2xl">
+              <div className="skeleton aspect-video w-full" />
+              <div className="space-y-1.5 p-2">
+                <div className="skeleton h-3 w-24 rounded" />
+                <div className="skeleton h-2 w-16 rounded" />
+              </div>
+            </div>
+          ))}
         </div>
       ) : streams.length === 0 ? (
         <div className="mt-4 rounded-2xl border border-white/5 bg-white/[0.02] p-10 text-center">
-          <p className="text-4xl">📡</p>
-          <p className="mt-2 text-sm text-muted-foreground">Nenhuma transmissão ao vivo agora.</p>
-          <p className="text-xs text-muted-foreground">Volta mais tarde!</p>
+          <p className="text-5xl">📡</p>
+          <p className="mt-2 text-sm font-semibold text-foreground">
+            Nenhuma transmissão ao vivo agora.
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Cria a tua própria stream durante um jogo para aparecres aqui!
+          </p>
         </div>
       ) : (
         <div className="mt-4 grid grid-cols-2 gap-3">

@@ -249,3 +249,67 @@ Work Log:
 
 Stage Summary:
 - Game is FULLY PLAYABLE. Port 3003 game-service is running and responding correctly (HTTP 400 on root, valid socket.io handshake on polling endpoint). Next.js dev server on :3000 (proxied via :81) is healthy. End-to-end gameplay verified: lobby → quick match → room → 2-player join (same user via 2 sessions) → ready → game start → dice roll → turn-pass logic. 4 token slots per player visible (🏁 0/4). Dice (🎲 + "Lançar Dado" button) functional. Only minor cosmetic note: game-service startup banner did not appear in /tmp/game-service.log (likely buffered/lost pre-redirection), but service behavior is 100% correct. No blockers.
+
+
+---
+Task ID: 9
+Agent: features-and-polish
+Task: Add 6 new features + 5 styling improvements
+
+Work Log:
+- New screens created (all wired into src/app/page.tsx switch + Screen type in src/lib/stores.ts):
+  * src/screens/TournamentScreen.tsx — 6 mock tournaments (Dourado/Copa Luanda/Liga Nacional/Desafio Benguela/Relâmpago/Copa dos Campeões), big gold prize pool display, participant count with progress bar, status badges (Próximo/Em Curso/Terminado), entry fee, "Inscrever" gold glowing button with registration state, 4-match quarterfinal bracket visualization (MestreLudo vs xandao, etc.), filter tabs (Todos/Próximos/Em Curso/Terminados), hero stat showing total prize pool.
+  * src/screens/FriendsScreen.tsx — 3 tabs (Amigos 6 / Pedidos 2 / Adicionar 4) with friend list (avatar, username, online green dot / offline grey dot, city, wins, "Desafiar" button that POSTs to /api/rooms/create with type PRIVATE, "Mensagem" button), pending requests (accept/reject with green check / red X), suggested players (with search field, "Adicionar" → "Enviado" state), animated tab transitions.
+  * src/screens/HistoryScreen.tsx — 10 mock past games (date, room name, opponent avatars stacked, 🏆/❌ result icon, +/- amount in green/red, duration), filter tabs (Todas / Vitórias / Derrotas), top stats summary (Partidas/Vitórias/Win Rate/Ganhos Totais).
+  * src/screens/SettingsScreen.tsx — toggle sections: Conta (KYC + email), Áudio & Vibração (Som persisted to nti-sound-enabled, Vibração persisted to nti-vibrate-enabled with navigator.vibrate, Notificações Push persisted), Aparência (Idioma PT/EN segmented, Tema Dark/Auto segmented), Privacidade (Mostrar status online), Sobre (Versão v1.2.0, Termos, Contacto), red "Terminar Sessão" button that calls /api/auth/logout.
+  * src/screens/AchievementsScreen.tsx — 8 badges (Primeira Vitória 🏆, Cem Jogos 💯, Mestre do Dado 🎲, Rei das Capturas 👑, Milionário 💰, Invencível 🔥, Social 💬, Streamer 📹), each with tier label (Bronze/Prata/Ouro/Diamante), progress bar (X/Y), locked/unlocked state with grayscale + glow, top summary with overall completion %.
+- New src/lib/sounds.ts — Web Audio API synthesizer (no audio files): playDiceRoll (ascending beeps), playMove (click), playCapture (descending buzz), playWin (C5-E5-G5-C6 major triad), playBonus (coin arpeggio). Lazy AudioContext init, suspended-state resume on first call, checks localStorage nti-sound-enabled before playing.
+- ProfileScreen.tsx menu expanded: Amigos / Histórico de Jogos / Conquistas / Transações / Minhas Apostas / Verificação KYC / Notificações / Definições (8 items).
+- ProfileScreen.tsx enhancements: LevelBar (Nível = sqrt(wins)+1 with XP-to-next-level progress bar), RankBadge (Bronze/Prata/Ouro/Platinum/Diamante based on earnings thresholds), FavoriteColorStat (mock win-rate per Ludo color with mini progress bars), RecentMatches mini-list (last 3 games with trophy/✕ icons, links to HistoryScreen), version bumped to v1.2.
+- HomeScreen.tsx polish: tournament banner carousel (3 banners auto-rotating every 4s: Dourado/Copa Luanda/Liga Nacional — each with distinct gradient + glow), pagination dots (clickable), QuickStat row (Hoje jogos / Semana win-rate / Rank position), live activity feed (5 horizontally-scrolling cards: xandao joined room, DonaMarta won 12.5K, Torneio in 5min, kikuxo 3-win streak, AnabelaP captures), Daily Bonus now calls playBonus() on success, banner click + "Participar" both navigate to TournamentScreen, version v1.2.
+- GameScreen.tsx enhancements:
+  * Sound effects wired: playDiceRoll on roll click + on game:dice event, playMove on game:move-update, playCapture when token progress goes from path (≥0) back to base (-1), playWin on game:winner.
+  * Capture detection added: prevProgressRef tracks each player's token progress between room:state snapshots; if any token went from path → base, fires playCapture.
+  * rollHistory state (last 5 dice values) — appended on game:dice event, rendered as mini dice strip below the dice.
+  * showSparkles state — toggled for 700ms on roll, renders 8 gold framer-motion particle spans flying outward from the dice.
+  * Dice component rewritten: real-die pip layout (3x3 grid, layouts for 1-6), dark slate background with gold dots when not rolled / gold gradient background with black dots when rolled, h-16 w-16 (was h-14 w-14), particle sparkle burst overlay, roll history strip with most-recent highlighted.
+  * Board component enhancements: ★ safe-square markers upgraded from 6px white/40 to 10px gold/80 with drop-shadow; entry-point arrows (→/↓/←/↑) at each color's COLOR_START cell (red [6,1], green [1,8], yellow [8,14], blue [14,6]) with color-tinted glyphs; home-stretch cells get a before::pseudo-element with dark-to-transparent gradient overlay for depth; base corners show "X/4" token-count badge (counted from tokens array or fallback tokensAtBase); center 🏆 upgraded from text-lg to text-2xl with motion.span rotate wobble animation and gold drop-shadow; outer board container gets ring-1 ring-white/10 for subtle grid lines.
+- Page transition animation enhanced: was {opacity, y:8}, now {opacity, y:14, x:6} with 0.26s duration for more pronounced slide+fade.
+- Global button press: globals.css now applies `button:not(.card-press):not([data-no-press]):active { transform: scale(0.96) }` for haptic-like feedback on ALL buttons (framer-motion buttons keep their own whileTap).
+- globals.css additions: .mini-dice (3x3 pip grid), .sparkle-burst animation, .screen-slide-in keyframes, .arrow-pulse for entry arrows, .trophy-wobble for board center.
+- Skeleton loading states upgraded on Rooms / Ranking / Live / Transactions / Bets / Notifications — replaced simple Loader2 spinners with multi-row skeleton cards using existing `.skeleton` shimmer class (matches the actual layout shape of each screen).
+- Empty states upgraded on same 6 screens — larger emoji (text-5xl), bold heading, helpful hint text, CTA where appropriate (e.g. RoomsScreen "Criar sala" button).
+- ActionButton whileTap scale changed 0.97 → 0.95 for stronger haptic feedback on Home action buttons.
+
+Lint result: `bun run lint` → exit 0, 0 errors, 0 warnings.
+
+Verification:
+- game-service: `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3003/` → 400 (expected, socket.io root).
+- Next.js dev server: tail dev.log shows all 200 responses, ✓ Compiled, no errors. Prisma queries healthy.
+- agent-browser QA (http://localhost:81):
+  * App auto-login as MestreLudo (balance 39119 Kz) → HomeScreen with tournament carousel showing "AO VIVO / Torneio Dourado / 500.000 Kz" + 3 pagination dots.
+  * Tournament carousel auto-rotates between Dourado → Copa Luanda → Liga Nacional every 4s.
+  * Click "Participar" on banner → TournamentScreen renders with 6 tournaments (Torneio Dourado/Copa Luanda/Liga Nacional/Desafio Benguela/Torneio Relâmpago/Copa dos Campeões), filter tabs (Todos/Próximos/Em Curso/Terminados), Inscrever/Bracket/Lotado/Terminado buttons working, quarterfinal bracket visible.
+  * Profile → Amigos → FriendsScreen with 3 tabs (Amigos 6 / Pedidos 2 / Adicionar 4), 6 friend rows with Desafiar + Mensagem buttons, online status dots visible.
+  * Profile → Histórico de Jogos → HistoryScreen with 4 stat cards (Partidas/Vitórias/Win Rate/Ganhos), filter tabs (Todas/Vitórias/Derrotas), 10 past games with 🏆/✕ icons and +/- amounts.
+  * Profile → Definições → SettingsScreen with switches for Som/Vibração/Notificações (all checked=true), PT/EN + Dark/Auto segmented controls, "Terminar Sessão" red button at bottom.
+  * Profile → Conquistas → AchievementsScreen with all 8 badges (Primeira Vitória 🏆 Desbloqueada, Cem Jogos 67/100 67%, Mestre do Dado 4/10 40%, Rei das Capturas 38/50 76%, Milionário 245000/1000000 25%, Invencível 6/10 60%, Social 💬 Desbloqueada, Streamer 0/1 0%), tier labels (Bronze/Prata/Ouro/Diamante) visible.
+  * Home → JOGAR AGORA → quick-match room G923L5 → opened 2nd browser session (--session p2) → both joined same room → marked both ready → COMEÇAR JOGO → game started → board rendered with safe-square ★ markers, entry-point arrows, base-corner X/4 badges, larger rotating 🏆 at center → clicked "Lançar Dado" → dice rolled with pips display, particle sparkles burst, sound played (sound toggle on by default).
+- QA screenshots saved:
+  * /tmp/nti-feat-1-tournament.png (101755 bytes) — TournamentScreen with 6 tournaments + bracket
+  * /tmp/nti-feat-2-friends.png (60052 bytes) — FriendsScreen Amigos tab with 6 friends
+  * /tmp/nti-feat-3-history.png (60653 bytes) — HistoryScreen with stats + 10 games
+  * /tmp/nti-feat-4-settings.png (45618 bytes) — SettingsScreen with toggles + sections
+  * /tmp/nti-feat-5-achievements.png (59001 bytes) — AchievementsScreen with 8 badges
+  * /tmp/nti-feat-6-board.png (88926 bytes) — GameScreen board with enhanced visuals
+
+Stage Summary:
+- 6 new feature screens added and fully navigable (Tournament, Friends, History, Settings, Achievements, plus sound-effects library). All accessible from either HomeScreen (tournament carousel) or ProfileScreen menu (Amigos/Histórico/Definições/Conquistas). Screen type extended from 19 to 24 routes.
+- 5 styling improvements shipped: enhanced Ludo board (stars/arrows/gradients/badges/rotating trophy), improved Dice (real pip layout + roll history + particle sparkles), Home polish (carousel/live feed/quick stats), Profile enhancement (level/XP/rank badge/favorite color/recent matches), global animations (page transition slide+fade, button press scale 0.96, skeleton loaders + empty states on 6 list screens).
+- Sound effects wired into both GameScreen (diceRoll/move/capture/win) and HomeScreen (bonus on daily-claim), all gated by nti-sound-enabled localStorage flag.
+- Remaining issues / known limitations:
+  1. Achievements, History, Friends, Favorite Color, Recent Matches all use mock data hardcoded in components — next step would be to back them with real Prisma queries (new tables: Achievement, GameHistory, Friendship, etc.).
+  2. SettingsScreen toggles persist to localStorage but don't yet broadcast to other components reactively (e.g. changing sound in Settings doesn't update ProfileScreen's sound toggle until reload) — would need a shared Zustand store or custom event.
+  3. TournamentScreen "Inscrever" only marks as registered locally; no server-side tournament entry. Bracket is static mock data.
+  4. FriendsScreen "Desafiar" creates a private room but doesn't actually invite the friend (would need socket.io friend-invite event).
+  5. Capture sound detection relies on comparing progress snapshots — works for single-step captures but may miss multi-token captures in same turn (rare in Ludo).

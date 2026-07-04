@@ -79,13 +79,25 @@ export default function NotificationsScreen() {
       </header>
 
       {loading ? (
-        <div className="flex items-center justify-center py-10">
-          <Loader2 className="h-6 w-6 animate-spin text-gold" />
+        <div className="mt-4 space-y-2">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="glass flex gap-3 rounded-2xl p-3">
+              <div className="skeleton h-9 w-9 shrink-0 rounded-full" />
+              <div className="flex-1 space-y-1.5">
+                <div className="skeleton h-3 w-32 rounded" />
+                <div className="skeleton h-2 w-48 rounded" />
+                <div className="skeleton h-2 w-12 rounded" />
+              </div>
+            </div>
+          ))}
         </div>
       ) : notifications.length === 0 ? (
         <div className="mt-4 rounded-2xl border border-white/5 bg-white/[0.02] p-10 text-center">
           <Bell className="mx-auto h-10 w-10 text-muted-foreground" />
-          <p className="mt-2 text-sm text-muted-foreground">Sem notificações.</p>
+          <p className="mt-2 text-sm font-semibold text-foreground">Sem notificações.</p>
+          <p className="text-xs text-muted-foreground">
+            Bónus, torneios e convites de amigos aparecem aqui.
+          </p>
         </div>
       ) : (
         <div className="mt-4 space-y-2">

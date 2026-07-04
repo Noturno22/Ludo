@@ -60,13 +60,43 @@ export default function RankingScreen() {
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-10">
-          <Loader2 className="h-6 w-6 animate-spin text-gold" />
+        <div className="mt-5 space-y-3">
+          {/* Podium skeleton */}
+          <div className="grid grid-cols-3 gap-2">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex flex-col items-center">
+                <div className="skeleton h-14 w-14 rounded-full" />
+                <div className="skeleton mt-2 h-3 w-16 rounded" />
+                <div className="skeleton mt-2 h-20 w-full rounded-t-lg" />
+              </div>
+            ))}
+          </div>
+          {/* List skeleton */}
+          <div className="glass mt-5 overflow-hidden rounded-2xl">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div
+                key={i}
+                className={cn(
+                  "flex items-center gap-3 px-3 py-2.5",
+                  i < 4 && "border-b border-white/5",
+                )}
+              >
+                <div className="skeleton h-5 w-5 rounded" />
+                <div className="skeleton h-8 w-8 rounded-full" />
+                <div className="flex-1 space-y-1.5">
+                  <div className="skeleton h-3 w-28 rounded" />
+                  <div className="skeleton h-2 w-32 rounded" />
+                </div>
+                <div className="skeleton h-3 w-16 rounded" />
+              </div>
+            ))}
+          </div>
         </div>
       ) : list.length === 0 ? (
         <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-10 text-center">
-          <p className="text-4xl">🏆</p>
-          <p className="mt-2 text-sm text-muted-foreground">Sem dados de ranking ainda.</p>
+          <p className="text-5xl">🏆</p>
+          <p className="mt-2 text-sm font-semibold text-foreground">Sem dados de ranking ainda.</p>
+          <p className="text-xs text-muted-foreground">Joga a tua primeira partida para entrares no ranking!</p>
         </div>
       ) : (
         <>

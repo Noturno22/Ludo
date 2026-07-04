@@ -15,6 +15,8 @@ import {
   Sparkles,
   Gift,
   Circle,
+  Flame,
+  Activity,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -22,10 +24,52 @@ import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
 import { useAuthStore, useNavStore, useNotificationStore, useToast } from "@/lib/stores";
 import { formatKz } from "@/lib/utils";
+import { playBonus } from "@/lib/sounds";
 import type { GameRoomInfo, LeaderboardEntry, WalletInfo, NotificationInfo } from "@/lib/types";
 
 const DAILY_BONUS_KEY = "nti-daily-bonus-last-claimed";
 const DAILY_BONUS_AMOUNT = 500;
+
+const TOURNAMENT_BANNERS = [
+  {
+    id: "b1",
+    name: "Torneio Dourado",
+    prize: 500000,
+    startsIn: "Hoje, 21:00",
+    bg: "from-purple via-purple/80 to-purple/40",
+    glow: "glow-purple",
+    emoji: "🏆",
+    badge: "AO VIVO",
+  },
+  {
+    id: "b2",
+    name: "Copa Luanda",
+    prize: 250000,
+    startsIn: "Em curso",
+    bg: "from-emerald via-emerald/80 to-emerald/40",
+    glow: "glow-emerald",
+    emoji: "👑",
+    badge: "EM CURSO",
+  },
+  {
+    id: "b3",
+    name: "Liga Nacional",
+    prize: 1000000,
+    startsIn: "Sáb, 18:00",
+    bg: "from-amber-500 via-amber-600/80 to-amber-700/40",
+    glow: "glow-gold",
+    emoji: "⭐",
+    badge: "PRÓXIMO",
+  },
+];
+
+const ACTIVITY_FEED = [
+  { id: "ac1", emoji: "🎲", text: "xandao entrou na Sala K9X82Z", time: "agora" },
+  { id: "ac2", emoji: "💰", text: "DonaMarta ganhou 12.500 Kz", time: "1min" },
+  { id: "ac3", emoji: "🏆", text: "Torneio Dourado começa em 5min", time: "2min" },
+  { id: "ac4", emoji: "⚡", text: "kikuxo fez 3 vitórias seguidas", time: "4min" },
+  { id: "ac5", emoji: "🎯", text: "AnabelaP capturou 5 peças", time: "6min" },
+];
 
 export default function HomeScreen() {
   const { user, wallet, setWallet } = useAuthStore();
@@ -40,6 +84,7 @@ export default function HomeScreen() {
   const [showNotifDropdown, setShowNotifDropdown] = useState(false);
   const [bonusClaimedToday, setBonusClaimedToday] = useState(false);
   const [claimingBonus, setClaimingBonus] = useState(false);
+  const [bannerIdx, setBannerIdx] = useState(0);
   const notifDropdownRef = useRef<HTMLDivElement>(null);
 
   const fetchRooms = async () => {
@@ -125,6 +170,14 @@ export default function HomeScreen() {
     return () => document.removeEventListener("mousedown", onDocClick);
   }, []);
 
+  // Tournament banner auto-rotate every 4s
+  useEffect(() => {
+    const id = setInterval(() => {
+      setBannerIdx((i) => (i + 1) % TOURNAMENT_BANNERS.length);
+    }, 4000);
+    return () => clearInterval(id);
+  }, []);
+
   const unread = useNotificationStore((s) => s.unreadCount);
   const notifications = useNotificationStore((s) => s.notifications);
 
@@ -163,6 +216,7 @@ export default function HomeScreen() {
       }
       setBonusClaimedToday(true);
       await refreshWallet();
+      playBonus();
       toast.success("Bónus Diário!", `+${formatKz(DAILY_BONUS_AMOUNT)} adicionado à carteira.`);
     } catch (err: any) {
       toast.error("Erro", err.message);
@@ -286,24 +340,100 @@ export default function HomeScreen() {
         </span>
       </div>
 
-      {/* Tournament banner */}
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="card-press relative mt-3 overflow-hidden rounded-2xl bg-gradient-to-br from-purple via-purple/80 to-purple/40 p-4 glow-purple"
-      >
-        <div className="absolute -right-6 -top-6 text-8xl opacity-20">🏆</div>
-        <Badge className="bg-gold text-black">TORNEIO AO VIVO</Badge>
-        <h3 className="mt-2 text-xl font-extrabold text-white">Torneio Dourado</h3>
-        <p className="text-sm text-white/70">Premiação final</p>
-        <p className="text-2xl font-extrabold text-gold">{formatKz(50000)}</p>
-        <Button
-          onClick={() => toast.info("Torneio", "Inscrições abrem em breve!")}
-          className="mt-3 h-9 rounded-xl bg-gold text-black hover:bg-amber-400"
-        >
-          <Trophy className="h-4 w-4" /> Participar
-        </Button>
-      </motion.div>
+      {/* Tournament banner carousel */}
+      <div className="relative mt-3">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={bannerIdx}
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.96 }}
+            transition={{ duration: 0.4 }}
+            onClick={() => navigate("tournament")}
+            className={`card-press relative cursor-pointer overflow-hidden rounded-2xl bg-gradient-to-br ${TOURNAMENT_BANNERS[bannerIdx].bg} p-4 ${TOURNAMENT_BANNERS[bannerIdx].glow}`}
+          >
+            <div className="absolute -right-6 -top-6 text-8xl opacity-20">
+              {TOURNAMENT_BANNERS[bannerIdx].emoji}
+            </div>
+            <Badge className="bg-gold text-black">{TOURNAMENT_BANNERS[bannerIdx].badge}</Badge>
+            <h3 className="mt-2 text-xl font-extrabold text-white">
+              {TOURNAMENT_BANNERS[bannerIdx].name}
+            </h3>
+            <p className="text-sm text-white/70">Premiação final • {TOURNAMENT_BANNERS[bannerIdx].startsIn}</p>
+            <p className="text-2xl font-extrabold text-gold">
+              {formatKz(TOURNAMENT_BANNERS[bannerIdx].prize)}
+            </p>
+            <Button
+              onClick={(e) => {
+                e.stopPropagation();
+                navigate("tournament");
+              }}
+              className="mt-3 h-9 rounded-xl bg-gold text-black hover:bg-amber-400"
+            >
+              <Trophy className="h-4 w-4" /> Participar
+            </Button>
+          </motion.div>
+        </AnimatePresence>
+        {/* Dots */}
+        <div className="mt-2 flex justify-center gap-1.5">
+          {TOURNAMENT_BANNERS.map((b, i) => (
+            <button
+              key={b.id}
+              onClick={() => setBannerIdx(i)}
+              className={`h-1.5 rounded-full transition-all ${
+                i === bannerIdx ? "w-6 bg-gold" : "w-1.5 bg-white/20"
+              }`}
+              aria-label={`Banner ${i + 1}`}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* Quick stats */}
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        <QuickStat
+          icon={<Gamepad2 className="h-3.5 w-3.5 text-gold" />}
+          label="Hoje"
+          value="3 jogos"
+        />
+        <QuickStat
+          icon={<Flame className="h-3.5 w-3.5 text-emerald" />}
+          label="Semana"
+          value="68% win"
+        />
+        <QuickStat
+          icon={<Trophy className="h-3.5 w-3.5 text-purple-400" />}
+          label="Rank"
+          value="#42"
+        />
+      </div>
+
+      {/* Live activity feed */}
+      <div className="glass mt-3 rounded-2xl p-3">
+        <div className="mb-2 flex items-center gap-1.5">
+          <Activity className="h-3.5 w-3.5 text-emerald" />
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Atividade ao vivo
+          </p>
+          <span className="ml-auto flex items-center gap-1 text-[10px] text-emerald">
+            <Circle className="h-1.5 w-1.5 fill-emerald" /> live
+          </span>
+        </div>
+        <div className="no-scrollbar flex gap-2 overflow-x-auto">
+          {ACTIVITY_FEED.map((a) => (
+            <div
+              key={a.id}
+              className="min-w-[200px] flex-1 rounded-xl bg-white/[0.03] p-2"
+            >
+              <p className="text-xs text-foreground">
+                <span className="mr-1">{a.emoji}</span>
+                {a.text}
+              </p>
+              <p className="mt-0.5 text-[10px] text-muted-foreground">{a.time}</p>
+            </div>
+          ))}
+        </div>
+      </div>
 
       {/* Daily Bonus button */}
       <button
@@ -495,7 +625,7 @@ export default function HomeScreen() {
 
       <div className="mt-6 flex items-center justify-center gap-2 text-xs text-muted-foreground">
         <Sparkles className="h-3 w-3 text-gold" />
-        <span>Não Te Irritas • v1.1</span>
+        <span>Não Te Irritas • v1.2</span>
       </div>
     </div>
   );
@@ -526,7 +656,7 @@ function ActionButton({
 }: ActionButtonProps) {
   return (
     <motion.button
-      whileTap={{ scale: 0.97 }}
+      whileTap={{ scale: 0.95 }}
       whileHover={{ scale: 1.02 }}
       onClick={onClick}
       disabled={loading}
@@ -539,6 +669,24 @@ function ActionButton({
       </div>
       {!compact && <Gamepad2 className="h-6 w-6 opacity-50" />}
     </motion.button>
+  );
+}
+
+function QuickStat({
+  icon,
+  label,
+  value,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+}) {
+  return (
+    <div className="glass card-press flex flex-col items-center gap-0.5 rounded-xl p-2 text-center">
+      {icon}
+      <p className="text-sm font-extrabold text-foreground">{value}</p>
+      <p className="text-[9px] uppercase text-muted-foreground">{label}</p>
+    </div>
   );
 }
 

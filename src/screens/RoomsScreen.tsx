@@ -131,14 +131,36 @@ export default function RoomsScreen() {
       {/* Rooms list */}
       <div className="mt-4 space-y-3">
         {loading ? (
-          <div className="flex items-center justify-center py-10 text-muted-foreground">
-            <Loader2 className="h-6 w-6 animate-spin" />
+          <div className="space-y-3">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="glass rounded-2xl p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="skeleton h-10 w-10 rounded-full" />
+                    <div className="space-y-1.5">
+                      <div className="skeleton h-4 w-32 rounded" />
+                      <div className="skeleton h-2 w-24 rounded" />
+                    </div>
+                  </div>
+                  <div className="skeleton h-5 w-16 rounded-full" />
+                </div>
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  {[0, 1, 2].map((j) => (
+                    <div key={j} className="skeleton h-12 rounded-xl" />
+                  ))}
+                </div>
+                <div className="skeleton mt-3 h-9 w-full rounded-md" />
+              </div>
+            ))}
           </div>
         ) : rooms.length === 0 ? (
           <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-10 text-center">
-            <p className="text-4xl">🎲</p>
-            <p className="mt-2 text-sm text-muted-foreground">
+            <p className="text-5xl">🎲</p>
+            <p className="mt-2 text-sm font-semibold text-foreground">
               Nenhuma sala aberta neste filtro.
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Cria uma sala nova ou convida um amigo para jogar.
             </p>
             <Button
               onClick={() => navigate("create-room")}

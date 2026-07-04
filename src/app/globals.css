@@ -366,4 +366,73 @@
   .bonus-pulse {
     animation: bonus-pulse 1.8s infinite;
   }
+
+  /* ============================================
+     Task 9 enhancements — global UI polish
+     ============================================ */
+
+  /* Global button press — haptic-like scale on tap for ALL buttons.
+     Excludes elements that already manage their own transform via
+     framer-motion / .card-press. */
+  button:not(.card-press):not([data-no-press]):active {
+    transform: scale(0.96);
+    transition: transform 0.08s ease-out;
+  }
+
+  /* Mini dice pip face for roll-history strip */
+  .mini-dice {
+    display: inline-grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(3, 1fr);
+    gap: 1px;
+    padding: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+  }
+  .mini-dice > i {
+    background: currentColor;
+    border-radius: 50%;
+    opacity: 0;
+  }
+  .mini-dice > i.on {
+    opacity: 1;
+  }
+
+  /* Particle sparkle for dice roll */
+  @keyframes sparkle-burst {
+    0%   { transform: translate(0, 0) scale(0.6); opacity: 1; }
+    100% { transform: translate(var(--dx, 30px), var(--dy, -30px)) scale(1.2); opacity: 0; }
+  }
+  .sparkle-burst {
+    animation: sparkle-burst 0.7s ease-out forwards;
+  }
+
+  /* Page transition — slide+fade wrapper for screen changes */
+  @keyframes screen-slide-in {
+    from { transform: translateX(12px); opacity: 0; }
+    to   { transform: translateX(0);    opacity: 1; }
+  }
+  .screen-slide-in {
+    animation: screen-slide-in 0.22s ease-out;
+  }
+
+  /* Subtle pulse for entry arrows on the Ludo board */
+  @keyframes arrow-pulse {
+    0%, 100% { opacity: 0.55; transform: scale(1); }
+    50%      { opacity: 0.95; transform: scale(1.18); }
+  }
+  .arrow-pulse {
+    animation: arrow-pulse 1.6s ease-in-out infinite;
+  }
+
+  /* Trophy at board centre — gentle wobble */
+  @keyframes trophy-wobble {
+    0%, 100% { transform: rotate(0deg)   scale(1); }
+    25%      { transform: rotate(8deg)   scale(1.05); }
+    75%      { transform: rotate(-8deg)  scale(1.05); }
+  }
+  .trophy-wobble {
+    animation: trophy-wobble 3s ease-in-out infinite;
+  }
 }

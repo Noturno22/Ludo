@@ -30,7 +30,12 @@ export type Screen =
   | "transactions"
   | "bets"
   | "notifications"
-  | "kyc";
+  | "kyc"
+  | "tournament"
+  | "friends"
+  | "history"
+  | "settings"
+  | "achievements";
 
 export interface NavParams {
   roomId?: string;

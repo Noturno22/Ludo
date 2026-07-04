@@ -51,13 +51,27 @@ export default function TransactionsScreen() {
       </header>
 
       {loading ? (
-        <div className="flex items-center justify-center py-10">
-          <Loader2 className="h-6 w-6 animate-spin text-gold" />
+        <div className="mt-4 space-y-2">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="glass flex items-center gap-3 rounded-2xl p-3">
+              <div className="skeleton h-10 w-10 rounded-full" />
+              <div className="flex-1 space-y-1.5">
+                <div className="skeleton h-3 w-24 rounded" />
+                <div className="skeleton h-2 w-32 rounded" />
+              </div>
+              <div className="skeleton h-3 w-16 rounded" />
+            </div>
+          ))}
         </div>
       ) : txs.length === 0 ? (
         <div className="mt-4 rounded-2xl border border-white/5 bg-white/[0.02] p-10 text-center">
-          <p className="text-4xl">📜</p>
-          <p className="mt-2 text-sm text-muted-foreground">Sem transações registadas.</p>
+          <p className="text-5xl">📜</p>
+          <p className="mt-2 text-sm font-semibold text-foreground">
+            Sem transações registadas.
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Faz um depósito ou ganha um jogo para veres aqui o histórico.
+          </p>
         </div>
       ) : (
         <div className="mt-4 space-y-2">

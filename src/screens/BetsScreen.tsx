@@ -64,14 +64,35 @@ export default function BetsScreen() {
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-10">
-          <Loader2 className="h-6 w-6 animate-spin text-gold" />
+        <div className="mt-4 space-y-2">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="glass rounded-2xl p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="skeleton h-8 w-8 rounded-full" />
+                  <div className="space-y-1.5">
+                    <div className="skeleton h-3 w-28 rounded" />
+                    <div className="skeleton h-2 w-20 rounded" />
+                  </div>
+                </div>
+                <div className="skeleton h-5 w-14 rounded-full" />
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                {[0, 1, 2].map((j) => (
+                  <div key={j} className="skeleton h-9 rounded-lg" />
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
       ) : filtered.length === 0 ? (
         <div className="mt-4 rounded-2xl border border-white/5 bg-white/[0.02] p-10 text-center">
-          <p className="text-4xl">🎲</p>
-          <p className="mt-2 text-sm text-muted-foreground">
+          <p className="text-5xl">🎲</p>
+          <p className="mt-2 text-sm font-semibold text-foreground">
             {filter === "ALL" ? "Ainda não fizeste apostas." : "Sem apostas neste filtro."}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Entra numa sala ou cria um desafio para fazeres a tua primeira aposta.
           </p>
         </div>
       ) : (

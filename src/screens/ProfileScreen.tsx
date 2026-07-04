@@ -18,6 +18,10 @@ import {
   Crown,
   Volume2,
   VolumeX,
+  Users,
+  History,
+  Settings,
+  Award,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -76,10 +80,14 @@ export default function ProfileScreen() {
   }
 
   const menu = [
+    { icon: Users, label: "Amigos", screen: "friends" as const, color: "text-emerald" },
+    { icon: History, label: "Histórico de Jogos", screen: "history" as const, color: "text-blue-400" },
+    { icon: Award, label: "Conquistas", screen: "achievements" as const, color: "text-gold" },
     { icon: Receipt, label: "Transações", screen: "transactions" as const, color: "text-blue-400" },
     { icon: Dice5, label: "Minhas Apostas", screen: "bets" as const, color: "text-gold" },
     { icon: ShieldCheck, label: "Verificação KYC", screen: "kyc" as const, color: "text-emerald" },
     { icon: Bell, label: "Notificações", screen: "notifications" as const, color: "text-purple-400" },
+    { icon: Settings, label: "Definições", screen: "settings" as const, color: "text-muted-foreground" },
   ];
 
   return (
@@ -114,9 +122,15 @@ export default function ProfileScreen() {
             <Badge className="bg-emerald/20 text-[10px] text-emerald">VERIFICADO</Badge>
           )}
         </p>
-        <p className="text-xs text-muted-foreground">
-          {user?.city}, {user?.country} • Membro desde {user ? new Date(user.createdAt).toLocaleDateString("pt-AO") : "—"}
-        </p>
+        <div className="mt-1 flex items-center gap-2">
+          <RankBadge earnings={user?.totalEarnings ?? 0} />
+          <p className="text-xs text-muted-foreground">
+            {user?.city}, {user?.country} • Membro desde {user ? new Date(user.createdAt).toLocaleDateString("pt-AO") : "—"}
+          </p>
+        </div>
+
+        {/* Level / XP bar */}
+        <LevelBar wins={wins} />
       </motion.div>
 
       {/* Stats */}
@@ -169,6 +183,11 @@ export default function ProfileScreen() {
         </div>
       </div>
 
+      {/* Favorite color + recent matches */}
+      <FavoriteColorStat wins={wins} />
+
+      <RecentMatches />
+
       {/* Settings — sound effects toggle */}
       <div className="glass mt-4 flex items-center gap-3 rounded-2xl p-4">
         <div className="flex h-9 w-9 items-center justify-center rounded-full bg-purple/20">
@@ -216,7 +235,7 @@ export default function ProfileScreen() {
       </button>
 
       <p className="mt-4 text-center text-[10px] text-muted-foreground">
-        Não Te Irritas v1.1 • Feito em Angola 🇦🇴
+        Não Te Irritas v1.2 • Feito em Angola 🇦🇴
       </p>
     </div>
   );
@@ -354,6 +373,176 @@ function LegendRow({ color, label, value }: { color: string; label: string; valu
         {label}
       </span>
       <span className="font-bold text-foreground">{value}</span>
+    </div>
+  );
+}
+
+// =====================================================================
+// Level / XP bar — based on total wins
+// =====================================================================
+function LevelBar({ wins }: { wins: number }) {
+  // Each level requires more wins: level = floor(sqrt(wins)) + 1
+  const level = Math.floor(Math.sqrt(wins)) + 1;
+  const curLevelWins = (level - 1) * (level - 1);
+  const nextLevelWins = level * level;
+  const intoLevel = wins - curLevelWins;
+  const needed = nextLevelWins - curLevelWins;
+  const pct = Math.min(100, Math.round((intoLevel / needed) * 100));
+
+  return (
+    <div className="mt-3 w-full">
+      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+        <span className="flex items-center gap-1 font-semibold text-gold">
+          <Crown className="h-3 w-3" /> Nível {level}
+        </span>
+        <span>{wins} XP • Próximo: {nextLevelWins}</span>
+      </div>
+      <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-white/5">
+        <motion.div
+          initial={{ width: 0 }}
+          animate={{ width: `${pct}%` }}
+          transition={{ duration: 0.6, ease: "easeOut" }}
+          className="h-full rounded-full bg-gradient-to-r from-gold via-amber-500 to-orange-500"
+        />
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================
+// Rank badge — based on earnings
+// =====================================================================
+function RankBadge({ earnings }: { earnings: number }) {
+  let tier: "Bronze" | "Prata" | "Ouro" | "Platinum" | "Diamante";
+  let cls: string;
+  if (earnings >= 1_000_000) {
+    tier = "Diamante";
+    cls = "bg-cyan-400/20 text-cyan-300";
+  } else if (earnings >= 500_000) {
+    tier = "Platinum";
+    cls = "bg-violet-400/20 text-violet-300";
+  } else if (earnings >= 100_000) {
+    tier = "Ouro";
+    cls = "bg-gold/20 text-gold";
+  } else if (earnings >= 10_000) {
+    tier = "Prata";
+    cls = "bg-slate-400/20 text-slate-300";
+  } else {
+    tier = "Bronze";
+    cls = "bg-amber-700/20 text-amber-700";
+  }
+  return (
+    <Badge className={cn("border-transparent text-[10px] font-bold", cls)}>
+      <Crown className="mr-1 h-2.5 w-2.5" /> {tier}
+    </Badge>
+  );
+}
+
+// =====================================================================
+// Favorite color stat — which Ludo color wins most
+// =====================================================================
+function FavoriteColorStat({ wins }: { wins: number }) {
+  // Mock distribution: in real life derived from past games
+  const colors = [
+    { name: "Vermelho", css: "ludo-red", pct: 38 },
+    { name: "Verde", css: "ludo-green", pct: 27 },
+    { name: "Amarelo", css: "ludo-yellow", pct: 22 },
+    { name: "Azul", css: "ludo-blue", pct: 13 },
+  ];
+  const top = colors[0];
+  void wins;
+
+  return (
+    <div className="glass mt-4 rounded-2xl p-4">
+      <p className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
+        Cor Favorita
+      </p>
+      <div className="flex items-center gap-3">
+        <div className={cn("flex h-12 w-12 items-center justify-center rounded-full ring-2 ring-white/20", top.css)}>
+          <Crown className="h-5 w-5 text-white drop-shadow" />
+        </div>
+        <div className="flex-1">
+          <p className="text-sm font-bold text-foreground">{top.name}</p>
+          <p className="text-[11px] text-muted-foreground">
+            Vitórias com esta cor: {top.pct}%
+          </p>
+        </div>
+      </div>
+      <div className="mt-3 space-y-1.5">
+        {colors.map((c) => (
+          <div key={c.name} className="flex items-center gap-2">
+            <span className={cn("h-2.5 w-2.5 rounded-full", c.css)} />
+            <span className="flex-1 text-[11px] text-muted-foreground">{c.name}</span>
+            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-white/5">
+              <div
+                className={cn("h-full rounded-full", c.css)}
+                style={{ width: `${c.pct}%` }}
+              />
+            </div>
+            <span className="w-8 text-right text-[10px] font-bold text-muted-foreground">{c.pct}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// =====================================================================
+// Recent matches mini-list (mock data)
+// =====================================================================
+function RecentMatches() {
+  const recent = [
+    { id: "r1", opp: "xandao", avatar: "🐉", win: true, amount: 2000, when: "Hoje, 14:32" },
+    { id: "r2", opp: "kikuxo", avatar: "🎲", win: true, amount: 1500, when: "Hoje, 12:18" },
+    { id: "r3", opp: "AnabelaP", avatar: "🦊", win: false, amount: -5000, when: "Ontem, 21:05" },
+  ];
+  return (
+    <div className="glass mt-4 rounded-2xl p-4">
+      <div className="mb-2 flex items-center justify-between">
+        <p className="text-xs font-semibold uppercase text-muted-foreground">
+          Partidas Recentes
+        </p>
+        <button
+          onClick={() => useNavStore.getState().navigate("history")}
+          className="text-[11px] text-gold hover:underline"
+        >
+          Ver tudo
+        </button>
+      </div>
+      <div className="space-y-2">
+        {recent.map((m) => (
+          <div key={m.id} className="flex items-center gap-3">
+            <span
+              className={cn(
+                "flex h-8 w-8 items-center justify-center rounded-full",
+                m.win ? "bg-gold/15" : "bg-destructive/15",
+              )}
+            >
+              {m.win ? (
+                <Trophy className="h-4 w-4 text-gold" />
+              ) : (
+                <span className="text-destructive">✕</span>
+              )}
+            </span>
+            <Avatar className="h-7 w-7 bg-purple/40 text-xs">
+              <AvatarFallback>{m.avatar}</AvatarFallback>
+            </Avatar>
+            <div className="flex-1">
+              <p className="text-xs font-semibold">vs {m.opp}</p>
+              <p className="text-[10px] text-muted-foreground">{m.when}</p>
+            </div>
+            <span
+              className={cn(
+                "text-xs font-extrabold",
+                m.win ? "text-emerald" : "text-destructive",
+              )}
+            >
+              {m.win ? "+" : ""}
+              {formatKz(m.amount)}
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
