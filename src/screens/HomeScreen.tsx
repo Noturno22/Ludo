@@ -23,6 +23,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
 import { useAuthStore, useNavStore, useNotificationStore, useToast } from "@/lib/stores";
+import { getSocket } from "@/lib/socket";
 import { formatKz } from "@/lib/utils";
 import { playBonus } from "@/lib/sounds";
 import type { GameRoomInfo, LeaderboardEntry, WalletInfo, NotificationInfo } from "@/lib/types";
@@ -102,18 +103,30 @@ export default function HomeScreen() {
     try {
       const res = await api<{ leaderboard: LeaderboardEntry[] }>("/api/leaderboard?scope=global");
       setTopPlayers(res.leaderboard.slice(0, 5));
-      // Estimate "online" from leaderboard sample (top 50 returned by API
-      // actually, but we only request top 5 here). Show a friendly online
-      // count: at least the count of online players in our sample.
-      const onlineInSample = res.leaderboard.filter((p) => p.isOnline).length;
-      // Make it look lively even on small sample sizes
-      setOnlineCount(Math.max(onlineInSample, Math.floor(res.leaderboard.length * 0.4)) + 17);
     } catch {
       /* ignore */
     } finally {
       setLoadingPlayers(false);
     }
   };
+
+  // Subscribe to real-time global stats from the game-service socket.
+  // Falls back to a friendly estimate while we wait for the first broadcast.
+  useEffect(() => {
+    const sock = getSocket();
+    if (!sock) return;
+    const onStats = (s: { onlineCount: number; activeRooms: number; totalPlayers: number }) => {
+      if (typeof s?.onlineCount === "number") {
+        setOnlineCount(s.onlineCount);
+      }
+    };
+    sock.on("global:stats", onStats);
+    // Ask for an immediate snapshot so the badge isn't blank for 10s
+    sock.emit("global:online-players");
+    return () => {
+      sock.off("global:stats", onStats);
+    };
+  }, []);
 
   const fetchNotifs = async () => {
     try {
@@ -335,7 +348,11 @@ export default function HomeScreen() {
       {/* Online players count badge */}
       <div className="mt-3 flex items-center gap-2">
         <span className="flex items-center gap-1.5 rounded-full bg-emerald/15 px-2.5 py-1 text-[11px] font-semibold text-emerald">
-          <Circle className="h-2 w-2 fill-emerald" />
+          <motion.span
+            animate={{ scale: [1, 1.3, 1], opacity: [1, 0.6, 1] }}
+            transition={{ duration: 1.6, repeat: Infinity, ease: "easeInOut" }}
+            className="inline-block h-2 w-2 rounded-full bg-emerald shadow-[0_0_6px_rgba(16,185,129,0.9)]"
+          />
           {onlineCount !== null ? `${onlineCount} jogadores online` : "A contar jogadores..."}
         </span>
       </div>

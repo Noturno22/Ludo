@@ -22,6 +22,7 @@ import {
   History,
   Settings,
   Award,
+  Film,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -29,10 +30,9 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { useAuthStore, useNavStore, useToast } from "@/lib/stores";
+import { useSettingsStore } from "@/lib/settings-store";
 import { cn, formatKz } from "@/lib/utils";
 import type { WalletInfo } from "@/lib/types";
-
-const SOUND_KEY = "nti-sound-enabled";
 
 export default function ProfileScreen() {
   const back = useNavStore((s) => s.back);
@@ -40,18 +40,15 @@ export default function ProfileScreen() {
   const reset = useNavStore((s) => s.reset);
   const toast = useToast();
   const { user, wallet, setWallet, logout } = useAuthStore();
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  // Subscribe to the shared store so toggles made here / in SettingsScreen
+  // stay in sync instantly.
+  const soundEnabled = useSettingsStore((s) => s.sound);
+  const setSound = useSettingsStore((s) => s.setSound);
 
   useEffect(() => {
     api<WalletInfo>("/api/wallet/balance")
       .then(setWallet)
       .catch(() => {});
-    try {
-      const stored = localStorage.getItem(SOUND_KEY);
-      if (stored !== null) setSoundEnabled(stored === "true");
-    } catch {
-      /* ignore */
-    }
   }, [setWallet]);
 
   const totalGames = (user?.totalWins ?? 0) + (user?.totalLosses ?? 0);
@@ -67,12 +64,7 @@ export default function ProfileScreen() {
   }
 
   function toggleSound(v: boolean) {
-    setSoundEnabled(v);
-    try {
-      localStorage.setItem(SOUND_KEY, String(v));
-    } catch {
-      /* ignore */
-    }
+    setSound(v);
     toast.info(
       v ? "Sons ativados" : "Sons desativados",
       v ? "Efeitos sonoros vão tocar." : "Modo silencioso."
@@ -83,6 +75,7 @@ export default function ProfileScreen() {
     { icon: Users, label: "Amigos", screen: "friends" as const, color: "text-emerald" },
     { icon: History, label: "Histórico de Jogos", screen: "history" as const, color: "text-blue-400" },
     { icon: Award, label: "Conquistas", screen: "achievements" as const, color: "text-gold" },
+    { icon: Film, label: "Replays", screen: "replay" as const, color: "text-purple-400" },
     { icon: Receipt, label: "Transações", screen: "transactions" as const, color: "text-blue-400" },
     { icon: Dice5, label: "Minhas Apostas", screen: "bets" as const, color: "text-gold" },
     { icon: ShieldCheck, label: "Verificação KYC", screen: "kyc" as const, color: "text-emerald" },

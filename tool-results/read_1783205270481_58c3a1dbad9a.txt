@@ -1,0 +1,876 @@
+     1→import { createServer } from 'http'
+     2→import { Server, Socket } from 'socket.io'
+     3→
+     4→// ============================================================
+     5→// Tipos — 4 peças por jogador (modelagem completa do Ludo)
+     6→// ============================================================
+     7→interface Token { id: number; progress: number } // -1 base, 0-50 path, 51-55 stretch, 56 finished
+     8→
+     9→interface RoomPlayer {
+    10→  socketId: string
+    11→  userId: string
+    12→  username: string
+    13→  avatar: string
+    14→  color: 'red' | 'green' | 'yellow' | 'blue'
+    15→  isHost: boolean
+    16→  isReady: boolean
+    17→  tokens: Token[]          // 4 peças
+    18→  consecutiveSixes: number // regra dos 3 seis
+    19→}
+    20→
+    21→interface GameRoom {
+    22→  id: string
+    23→  name: string
+    24→  betAmount: number
+    25→  maxPlayers: number
+    26→  status: 'WAITING' | 'COUNTDOWN' | 'PLAYING' | 'FINISHED'
+    27→  players: Map<string, RoomPlayer>   // socketId → player
+    28→  currentTurn: string | null         // socketId
+    29→  diceValue: number | null
+    30→  diceRolled: boolean
+    31→  movableTokenIds: number[]          // peças que o jogador atual pode mover
+    32→  countdownEndsAt?: number
+    33→  turnEndsAt?: number
+    34→  winnerId?: string | null
+    35→  createdAt: number
+    36→  chatMessages: ChatMsg[]
+    37→  prizePool: number
+    38→  /** Last 20 dice/move events for replay purposes. */
+    39→  moveHistory: MoveRecord[]
+    40→  /** Set of socketIds currently spectating (not playing). */
+    41→  spectators: Set<string>
+    42→}
+    43→
+    44→interface ChatMsg {
+    45→  id: string
+    46→  userId: string
+    47→  username: string
+    48→  avatar: string
+    49→  content: string
+    50→  type: 'USER' | 'SYSTEM' | 'EMOTE'
+    51→  timestamp: number
+    52→}
+    53→
+    54→interface MoveRecord {
+    55→  /** ISO timestamp of the move */
+    56→  t: number
+    57→  /** socketId of the player who moved */
+    58→  socketId: string
+    59→  /** userId of the player who moved */
+    60→  userId: string
+    61→  /** username of the player who moved */
+    62→  username: string
+    63→  /** color of the moving player */
+    64→  color: string
+    65→  /** dice value rolled in this turn */
+    66→  dice: number
+    67→  /** token id that was moved (-1 if no move was made / pass) */
+    68→  tokenId: number
+    69→  /** progress of the token after the move (-1 = base, 56 = finished) */
+    70→  progress: number
+    71→  /** was an opponent token captured on this move? */
+    72→  captured: boolean
+    73→}
+    74→
+    75→interface LiveViewer {
+    76→  socketId: string
+    77→  userId: string
+    78→  username: string
+    79→  avatar: string
+    80→  donation: number
+    81→}
+    82→
+    83→interface LiveStream {
+    84→  id: string
+    85→  title: string
+    86→  streamerId: string
+    87→  streamerUsername: string
+    88→  streamerAvatar: string
+    89→  viewers: Map<string, LiveViewer>
+    90→  chatMessages: ChatMsg[]
+    91→  isLive: boolean
+    92→}
+    93→
+    94→// ============================================================
+    95→// Constantes do tabuleiro (espelho de src/lib/ludo.ts)
+    96→// ============================================================
+    97→const PATH_LENGTH = 52
+    98→const HOME_STRETCH_LENGTH = 5
+    99→const COLOR_START: Record<string, number> = { red: 0, green: 13, yellow: 26, blue: 39 }
+   100→const SAFE_SQUARES = new Set<number>([0, 8, 13, 21, 26, 34, 39, 47])
+   101→
+   102→// ============================================================
+   103→// Estado em memória
+   104→// ============================================================
+   105→const httpServer = createServer()
+   106→const io = new Server(httpServer, {
+   107→  path: '/',
+   108→  cors: { origin: '*', methods: ['GET', 'POST'] },
+   109→  pingTimeout: 60000,
+   110→  pingInterval: 25000,
+   111→})
+   112→
+   113→const rooms = new Map<string, GameRoom>()
+   114→const streams = new Map<string, LiveStream>()
+   115→const socketToRoom = new Map<string, string>()
+   116→const socketToStream = new Map<string, string>()
+   117→const socketToUser = new Map<string, { userId: string; username: string; avatar: string }>()
+   118→/** Sockets that joined a room as spectators (not players). socketId → roomId */
+   119→const socketToSpectatedRoom = new Map<string, string>()
+   120→
+   121→const COLORS = ['red', 'green', 'yellow', 'blue'] as const
+   122→const genId = () => Math.random().toString(36).slice(2, 11)
+   123→
+   124→function createTokens(): Token[] {
+   125→  return [
+   126→    { id: 0, progress: -1 },
+   127→    { id: 1, progress: -1 },
+   128→    { id: 2, progress: -1 },
+   129→    { id: 3, progress: -1 },
+   130→  ]
+   131→}
+   132→
+   133→function countFinished(t: Token[]): number { return t.filter((x) => x.progress === 56).length }
+   134→function countAtBase(t: Token[]): number { return t.filter((x) => x.progress === -1).length }
+   135→
+   136→/**
+   137→ * Tokens que o jogador pode mover com o valor do dado atual.
+   138→ */
+   139→function getMovableTokens(tokens: Token[], dice: number): number[] {
+   140→  const movable: number[] = []
+   141→  for (const t of tokens) {
+   142→    if (t.progress === 56) continue
+   143→    if (t.progress === -1) {
+   144→      if (dice === 6) movable.push(t.id)
+   145→    } else if (t.progress + dice <= 56) {
+   146→      movable.push(t.id)
+   147→    }
+   148→  }
+   149→  return movable
+   150→}
+   151→
+   152→/**
+   153→ * Índice absoluto (0..51) da peça no PATH. Retorna null se a peça não
+   154→ * estiver no caminho principal (base / home-stretch / finished).
+   155→ */
+   156→function tokenPathIndex(color: string, progress: number): number | null {
+   157→  if (progress < 0 || progress > 50) return null
+   158→  return (COLOR_START[color] + progress) % PATH_LENGTH
+   159→}
+   160→
+   161→function broadcastRoomState(room: GameRoom) {
+   162→  io.to(`room:${room.id}`).emit('room:state', serializeRoom(room))
+   163→}
+   164→
+   165→function serializeRoom(room: GameRoom) {
+   166→  return {
+   167→    id: room.id,
+   168→    name: room.name,
+   169→    betAmount: room.betAmount,
+   170→    maxPlayers: room.maxPlayers,
+   171→    status: room.status,
+   172→    currentTurn: room.currentTurn,
+   173→    diceValue: room.diceValue,
+   174→    diceRolled: room.diceRolled,
+   175→    movableTokenIds: room.movableTokenIds,
+   176→    countdownEndsAt: room.countdownEndsAt,
+   177→    turnEndsAt: room.turnEndsAt,
+   178→    winnerId: room.winnerId,
+   179→    prizePool: room.prizePool,
+   180→    players: Array.from(room.players.values()).map((p) => ({
+   181→      socketId: p.socketId,
+   182→      userId: p.userId,
+   183→      username: p.username,
+   184→      avatar: p.avatar,
+   185→      color: p.color,
+   186→      isHost: p.isHost,
+   187→      isReady: p.isReady,
+   188→      tokens: p.tokens,
+   189→      tokensAtBase: countAtBase(p.tokens),
+   190→      tokensFinished: countFinished(p.tokens),
+   191→    })),
+   192→    chatMessages: room.chatMessages.slice(-50),
+   193→  }
+   194→}
+   195→
+   196→function sysMsg(content: string, avatar = '🎮'): ChatMsg {
+   197→  return {
+   198→    id: genId(),
+   199→    userId: 'system',
+   200→    username: 'Sistema',
+   201→    avatar,
+   202→    content,
+   203→    type: 'SYSTEM',
+   204→    timestamp: Date.now(),
+   205→  }
+   206→}
+   207→
+   208→function startCountdown(room: GameRoom) {
+   209→  room.status = 'COUNTDOWN'
+   210→  room.countdownEndsAt = Date.now() + 3000
+   211→  broadcastRoomState(room)
+   212→  setTimeout(() => {
+   213→    if (room.status !== 'COUNTDOWN') return
+   214→    room.status = 'PLAYING'
+   215→    const first = Array.from(room.players.values())[0]
+   216→    if (first) {
+   217→      room.currentTurn = first.socketId
+   218→      room.turnEndsAt = Date.now() + 30000
+   219→    }
+   220→    broadcastRoomState(room)
+   221→    io.to(`room:${room.id}`).emit('chat:message', sysMsg('🏁 O jogo começou! Boa sorte a todos!'))
+   222→  }, 3000)
+   223→}
+   224→
+   225→function nextTurn(room: GameRoom) {
+   226→  const players = Array.from(room.players.values())
+   227→  if (players.length === 0) return
+   228→  const idx = players.findIndex((p) => p.socketId === room.currentTurn)
+   229→  const next = players[(idx + 1) % players.length]
+   230→  room.currentTurn = next.socketId
+   231→  room.diceValue = null
+   232→  room.diceRolled = false
+   233→  room.movableTokenIds = []
+   234→  room.turnEndsAt = Date.now() + 30000
+   235→  broadcastRoomState(room)
+   236→}
+   237→
+   238→function checkWinner(room: GameRoom): boolean {
+   239→  for (const p of room.players.values()) {
+   240→    if (countFinished(p.tokens) >= 4) {
+   241→      room.winnerId = p.userId
+   242→      room.status = 'FINISHED'
+   243→      io.to(`room:${room.id}`).emit('chat:message', sysMsg(
+   244→        `🏆 ${p.username} venceu a partida e levou ${room.prizePool.toLocaleString('pt-AO')} Kz!`,
+   245→        '🏆'
+   246→      ))
+   247→      io.to(`room:${room.id}`).emit('game:winner', {
+   248→        userId: p.userId,
+   249→        username: p.username,
+   250→        avatar: p.avatar,
+   251→        prizePool: room.prizePool,
+   252→        roomName: room.name,
+   253→        // Include the move history so clients can save a replay
+   254→        moves: room.moveHistory,
+   255→      })
+   256→      broadcastRoomState(room)
+   257→      return true
+   258→    }
+   259→  }
+   260→  return false
+   261→}
+   262→
+   263→/**
+   264→ * Executa o movimento de uma peça: soltar da base, avançar no caminho,
+   265→ * capturar adversários, entrar na home-stretch, finalizar.
+   266→ * Retorna `{ extraTurn }` indicando se o jogador ganha turno extra.
+   267→ */
+   268→function executeMove(
+   269→  room: GameRoom,
+   270→  player: RoomPlayer,
+   271→  tokenId: number,
+   272→  dice: number
+   273→): { extraTurn: boolean; captured: boolean; finished: boolean } {
+   274→  const token = player.tokens.find((t) => t.id === tokenId)
+   275→  if (!token) return { extraTurn: false, captured: false, finished: false }
+   276→
+   277→  let captured = false
+   278→  let finished = false
+   279→
+   280→  if (token.progress === -1) {
+   281→    // Soltar peça da base (requer 6)
+   282→    token.progress = 0
+   283→  } else {
+   284→    const newProgress = token.progress + dice
+   285→    if (newProgress > 56) {
+   286→      // não pode ultrapassar o fim — não deveria chegar aqui pois getMovableTokens filtra
+   287→      return { extraTurn: false, captured: false, finished: false }
+   288→    }
+   289→    token.progress = newProgress
+   290→
+   291→    if (newProgress === 56) {
+   292→      finished = true
+   293→    } else if (token.progress <= 50) {
+   294→      // Continua no caminho principal — verifica captura
+   295→      const myPathIdx = tokenPathIndex(player.color, token.progress)
+   296→      if (myPathIdx !== null && !SAFE_SQUARES.has(myPathIdx)) {
+   297→        for (const other of room.players.values()) {
+   298→          if (other.socketId === player.socketId) continue
+   299→          for (const ot of other.tokens) {
+   300→            if (ot.progress < 0 || ot.progress > 50) continue
+   301→            const oPathIdx = tokenPathIndex(other.color, ot.progress)
+   302→            if (oPathIdx === myPathIdx) {
+   303→              ot.progress = -1 // capturada → volta à base
+   304→              captured = true
+   305→              io.to(`room:${room.id}`).emit('chat:message', sysMsg(
+   306→                `💥 ${player.username} capturou uma peça de ${other.username}!`,
+   307→                '💥'
+   308→              ))
+   309→            }
+   310→          }
+   311→        }
+   312→      }
+   313→    }
+   314→  }
+   315→
+   316→  // Emite animação do movimento
+   317→  io.to(`room:${room.id}`).emit('game:move-update', {
+   318→    socketId: player.socketId,
+   319→    userId: player.userId,
+   320→    username: player.username,
+   321→    color: player.color,
+   322→    tokenId,
+   323→    progress: token.progress,
+   324→    tokens: player.tokens,
+   325→    captured,
+   326→    finished,
+   327→  })
+   328→
+   329→  // Update the most recent MoveRecord with the actual tokenId/progress
+   330→  const last = room.moveHistory[room.moveHistory.length - 1]
+   331→  if (last && last.socketId === player.socketId && last.tokenId === -1) {
+   332→    last.tokenId = tokenId
+   333→    last.progress = token.progress
+   334→    last.captured = captured
+   335→  }
+   336→
+   337→  if (finished) {
+   338→    io.to(`room:${room.id}`).emit('chat:message', sysMsg(
+   339→      `🏁 ${player.username} terminou uma peça! (${countFinished(player.tokens)}/4)`,
+   340→      '🏁'
+   341→    ))
+   342→  }
+   343→
+   344→  // Turno extra: tirou 6, capturou, ou finalizou peça
+   345→  const extraTurn = dice === 6 || captured || finished
+   346→  return { extraTurn, captured, finished }
+   347→}
+   348→
+   349→// ============================================================
+   350→// Socket handlers
+   351→// ============================================================
+   352→io.on('connection', (socket: Socket) => {
+   353→  console.log(`[socket] connected: ${socket.id}`)
+   354→
+   355→  // ---------- USER IDENTITY ----------
+   356→  socket.on('user:identify', (data: { userId: string; username: string; avatar: string }) => {
+   357→    socketToUser.set(socket.id, data)
+   358→  })
+   359→
+   360→  // ---------- ROOM: JOIN ----------
+   361→  socket.on('room:join', (data: { roomId: string; userId: string; username: string; avatar: string; isHost?: boolean }) => {
+   362→    let room = rooms.get(data.roomId)
+   363→    if (!room) {
+   364→      room = {
+   365→        id: data.roomId,
+   366→        name: `Sala ${data.roomId.slice(0, 4)}`,
+   367→        betAmount: 1000,
+   368→        maxPlayers: 4,
+   369→        status: 'WAITING',
+   370→        players: new Map(),
+   371→        currentTurn: null,
+   372→        diceValue: null,
+   373→        diceRolled: false,
+   374→        movableTokenIds: [],
+   375→        createdAt: Date.now(),
+   376→        chatMessages: [],
+   377→        prizePool: 0,
+   378→        moveHistory: [],
+   379→        spectators: new Set(),
+   380→      }
+   381→      rooms.set(data.roomId, room)
+   382→    }
+   383→
+   384→    // Se o jogador já está na sala (reconexão), apenas atualiza socketId
+   385→    const existing = Array.from(room.players.values()).find((p) => p.userId === data.userId)
+   386→    if (existing) {
+   387→      room.players.delete(existing.socketId)
+   388→      existing.socketId = socket.id
+   389→      room.players.set(socket.id, existing)
+   390→      socketToRoom.set(socket.id, data.roomId)
+   391→      socket.join(`room:${data.roomId}`)
+   392→      socketToUser.set(socket.id, { userId: data.userId, username: data.username, avatar: data.avatar })
+   393→      broadcastRoomState(room)
+   394→      return
+   395→    }
+   396→
+   397→    if (room.players.size >= room.maxPlayers) {
+   398→      socket.emit('room:error', { message: 'Sala cheia' })
+   399→      return
+   400→    }
+   401→
+   402→    const usedColors = Array.from(room.players.values()).map((p) => p.color)
+   403→    const color = COLORS.find((c) => !usedColors.includes(c)) || COLORS[room.players.size]
+   404→    const isHost = data.isHost || room.players.size === 0
+   405→
+   406→    const player: RoomPlayer = {
+   407→      socketId: socket.id,
+   408→      userId: data.userId,
+   409→      username: data.username,
+   410→      avatar: data.avatar,
+   411→      color,
+   412→      isHost,
+   413→      isReady: isHost,
+   414→      tokens: createTokens(),
+   415→      consecutiveSixes: 0,
+   416→    }
+   417→    room.players.set(socket.id, player)
+   418→    socketToRoom.set(socket.id, data.roomId)
+   419→    socket.join(`room:${data.roomId}`)
+   420→    socketToUser.set(socket.id, { userId: data.userId, username: data.username, avatar: data.avatar })
+   421→
+   422→    const welcome = sysMsg(`${data.username} entrou na sala.`)
+   423→    room.chatMessages.push(welcome)
+   424→    io.to(`room:${data.roomId}`).emit('chat:message', welcome)
+   425→    broadcastRoomState(room)
+   426→  })
+   427→
+   428→  // ---------- ROOM: READY ----------
+   429→  socket.on('room:ready', () => {
+   430→    const roomId = socketToRoom.get(socket.id)
+   431→    if (!roomId) return
+   432→    const room = rooms.get(roomId)
+   433→    if (!room) return
+   434→    const player = room.players.get(socket.id)
+   435→    if (!player) return
+   436→    player.isReady = !player.isReady
+   437→    broadcastRoomState(room)
+   438→
+   439→    const allReady = Array.from(room.players.values()).every((p) => p.isReady)
+   440→    if (allReady && room.players.size >= 2 && room.status === 'WAITING') {
+   441→      room.prizePool = room.betAmount * room.players.size
+   442→      startCountdown(room)
+   443→    }
+   444→  })
+   445→
+   446→  // ---------- ROOM: LEAVE ----------
+   447→  socket.on('room:leave', () => {
+   448→    const roomId = socketToRoom.get(socket.id)
+   449→    if (!roomId) return
+   450→    const room = rooms.get(roomId)
+   451→    if (!room) return
+   452→    const player = room.players.get(socket.id)
+   453→    if (player) {
+   454→      room.players.delete(socket.id)
+   455→      room.chatMessages.push(sysMsg(`${player.username} saiu da sala.`))
+   456→    }
+   457→    socket.leave(`room:${roomId}`)
+   458→    socketToRoom.delete(socket.id)
+   459→
+   460→    if (room.players.size === 0) {
+   461→      rooms.delete(roomId)
+   462→    } else {
+   463→      if (player?.isHost) {
+   464→        const next = Array.from(room.players.values())[0]
+   465→        next.isHost = true
+   466→      }
+   467→      if (room.currentTurn === socket.id) {
+   468→        nextTurn(room)
+   469→      } else {
+   470→        broadcastRoomState(room)
+   471→      }
+   472→    }
+   473→  })
+   474→
+   475→  // ---------- CHAT ----------
+   476→  socket.on('chat:send', (data: { content: string }) => {
+   477→    const roomId = socketToRoom.get(socket.id)
+   478→    if (!roomId) return
+   479→    const room = rooms.get(roomId)
+   480→    if (!room) return
+   481→    const user = socketToUser.get(socket.id)
+   482→    if (!user) return
+   483→    const content = String(data.content || '').trim().slice(0, 500)
+   484→    if (!content) return
+   485→    const msg: ChatMsg = {
+   486→      id: genId(), userId: user.userId, username: user.username, avatar: user.avatar,
+   487→      content, type: 'USER', timestamp: Date.now(),
+   488→    }
+   489→    room.chatMessages.push(msg)
+   490→    io.to(`room:${roomId}`).emit('chat:message', msg)
+   491→  })
+   492→
+   493→  socket.on('chat:emote', (data: { emote: string }) => {
+   494→    const roomId = socketToRoom.get(socket.id)
+   495→    if (!roomId) return
+   496→    const room = rooms.get(roomId)
+   497→    if (!room) return
+   498→    const user = socketToUser.get(socket.id)
+   499→    if (!user) return
+   500→    const msg: ChatMsg = {
+   501→      id: genId(), userId: user.userId, username: user.username, avatar: user.avatar,
+   502→      content: data.emote, type: 'EMOTE', timestamp: Date.now(),
+   503→    }
+   504→    room.chatMessages.push(msg)
+   505→    io.to(`room:${roomId}`).emit('chat:message', msg)
+   506→  })
+   507→
+   508→  // ---------- ROOM: SPECTATE ----------
+   509→  // A spectator joins the room socket-room and receives the current state
+   510→  // but is NOT added to the players map. They can chat but cannot move.
+   511→  socket.on('room:spectate', (data: { roomId: string; userId: string; username: string; avatar: string }) => {
+   512→    const room = rooms.get(data.roomId)
+   513→    if (!room) {
+   514→      socket.emit('room:error', { message: 'Sala não encontrada' })
+   515→      return
+   516→    }
+   517→    socket.join(`room:${data.roomId}`)
+   518→    socketToSpectatedRoom.set(socket.id, data.roomId)
+   519→    socketToUser.set(socket.id, { userId: data.userId, username: data.username, avatar: data.avatar })
+   520→    room.spectators.add(socket.id)
+   521→    // Send current room state to the new spectator
+   522→    socket.emit('room:state', serializeRoom(room))
+   523→    // Broadcast a system message
+   524→    const msg = sysMsg(`👁️ ${data.username} está a assistir.`)
+   525→    room.chatMessages.push(msg)
+   526→    io.to(`room:${data.roomId}`).emit('chat:message', msg)
+   527→  })
+   528→
+   529→  // ---------- GAME: REACTION (emote overlay) ----------
+   530→  socket.on('game:reaction', (data: { emoji: string }) => {
+   531→    const roomId = socketToRoom.get(socket.id) || socketToSpectatedRoom.get(socket.id)
+   532→    if (!roomId) return
+   533→    const user = socketToUser.get(socket.id)
+   534→    if (!user) return
+   535→    io.to(`room:${roomId}`).emit('game:reaction', {
+   536→      emoji: String(data.emoji || '').slice(0, 8),
+   537→      userId: user.userId,
+   538→      username: user.username,
+   539→    })
+   540→  })
+   541→
+   542→  // ---------- GLOBAL: ONLINE PLAYERS ----------
+   543→  socket.on('global:online-players', () => {
+   544→    const list = Array.from(socketToUser.values()).slice(0, 50).map((u) => ({
+   545→      userId: u.userId,
+   546→      username: u.username,
+   547→      avatar: u.avatar,
+   548→    }))
+   549→    socket.emit('global:online-players', {
+   550→      onlineCount: socketToUser.size,
+   551→      players: list,
+   552→    })
+   553→  })
+   554→
+   555→  // ---------- GAME: ROLL DICE ----------
+   556→  socket.on('game:roll', () => {
+   557→    const roomId = socketToRoom.get(socket.id)
+   558→    if (!roomId) return
+   559→    const room = rooms.get(roomId)
+   560→    if (!room || room.status !== 'PLAYING') return
+   561→    if (room.currentTurn !== socket.id) {
+   562→      socket.emit('game:error', { message: 'Não é a tua vez' })
+   563→      return
+   564→    }
+   565→    if (room.diceRolled) {
+   566→      socket.emit('game:error', { message: 'Já rolou o dado. Escolhe uma peça!' })
+   567→      return
+   568→    }
+   569→    const player = room.players.get(socket.id)
+   570→    if (!player) return
+   571→
+   572→    const value = Math.floor(Math.random() * 6) + 1
+   573→    room.diceValue = value
+   574→    room.diceRolled = true
+   575→    room.turnEndsAt = Date.now() + 15000 // tempo para escolher peça
+   576→
+   577→    // Calcula peças movimentáveis
+   578→    room.movableTokenIds = getMovableTokens(player.tokens, value)
+   579→
+   580→    // Log dice roll for replay (we'll fill in tokenId when the move executes)
+   581→    const moveRec: MoveRecord = {
+   582→      t: Date.now(),
+   583→      socketId: socket.id,
+   584→      userId: player.userId,
+   585→      username: player.username,
+   586→      color: player.color,
+   587→      dice: value,
+   588→      tokenId: -1,
+   589→      progress: -2, // marker: dice rolled, no move yet
+   590→      captured: false,
+   591→    }
+   592→    room.moveHistory.push(moveRec)
+   593→    if (room.moveHistory.length > 20) room.moveHistory = room.moveHistory.slice(-20)
+   594→
+   595→    // Regra dos 3 seis seguidos
+   596→    if (value === 6) {
+   597→      player.consecutiveSixes += 1
+   598→      if (player.consecutiveSixes >= 3) {
+   599→        // 3 seis = perde a vez
+   600→        io.to(`room:${roomId}`).emit('chat:message', sysMsg(
+   601→          `😵 ${player.username} tirou 3 seis seguidos e perde a vez!`
+   602→        ))
+   603→        player.consecutiveSixes = 0
+   604→        room.diceRolled = false
+   605→        room.diceValue = null
+   606→        room.movableTokenIds = []
+   607→        io.to(`room:${roomId}`).emit('game:dice', { value, rolledBy: socket.id, movableTokenIds: [] })
+   608→        nextTurn(room)
+   609→        return
+   610→      }
+   611→    } else {
+   612→      player.consecutiveSixes = 0
+   613→    }
+   614→
+   615→    io.to(`room:${roomId}`).emit('game:dice', {
+   616→      value,
+   617→      rolledBy: socket.id,
+   618→      movableTokenIds: room.movableTokenIds,
+   619→    })
+   620→
+   621→    // Se não há peças movimentáveis, passa a vez automaticamente
+   622→    if (room.movableTokenIds.length === 0) {
+   623→      io.to(`room:${roomId}`).emit('chat:message', sysMsg(
+   624→        `${player.username} não tem jogadas possíveis com ${value}.`
+   625→      ))
+   626→      // Pequeno delay para o jogador ver o dado
+   627→      setTimeout(() => {
+   628→        if (room.status !== 'PLAYING') return
+   629→        if (room.currentTurn !== socket.id) return
+   630→        room.diceRolled = false
+   631→        room.diceValue = null
+   632→        room.movableTokenIds = []
+   633→        nextTurn(room)
+   634→      }, 1500)
+   635→      return
+   636→    }
+   637→
+   638→    // Se só há 1 peça movimentável, executa automaticamente
+   639→    if (room.movableTokenIds.length === 1) {
+   640→      const autoId = room.movableTokenIds[0]
+   641→      setTimeout(() => {
+   642→        if (room.status !== 'PLAYING') return
+   643→        if (room.currentTurn !== socket.id) return
+   644→        if (!room.diceRolled) return
+   645→        const result = executeMove(room, player, autoId, value)
+   646→        player.consecutiveSixes = result.extraTurn && value === 6 ? player.consecutiveSixes : player.consecutiveSixes
+   647→        if (checkWinner(room)) return
+   648→        room.diceRolled = false
+   649→        room.diceValue = null
+   650→        room.movableTokenIds = []
+   651→        if (result.extraTurn) {
+   652→          room.turnEndsAt = Date.now() + 30000
+   653→          broadcastRoomState(room)
+   654→        } else {
+   655→          nextTurn(room)
+   656→        }
+   657→      }, 800)
+   658→      return
+   659→    }
+   660→
+   661→    broadcastRoomState(room)
+   662→  })
+   663→
+   664→  // ---------- GAME: SELECT TOKEN ----------
+   665→  socket.on('game:select', (data: { tokenId: number }) => {
+   666→    const roomId = socketToRoom.get(socket.id)
+   667→    if (!roomId) return
+   668→    const room = rooms.get(roomId)
+   669→    if (!room || room.status !== 'PLAYING') return
+   670→    if (room.currentTurn !== socket.id) {
+   671→      socket.emit('game:error', { message: 'Não é a tua vez' })
+   672→      return
+   673→    }
+   674→    if (!room.diceRolled || !room.diceValue) {
+   675→      socket.emit('game:error', { message: 'Lança o dado primeiro!' })
+   676→      return
+   677→    }
+   678→    const player = room.players.get(socket.id)
+   679→    if (!player) return
+   680→
+   681→    const tokenId = Number(data.tokenId)
+   682→    if (!room.movableTokenIds.includes(tokenId)) {
+   683→      socket.emit('game:error', { message: 'Peça inválida para este dado' })
+   684→      return
+   685→    }
+   686→
+   687→    const result = executeMove(room, player, tokenId, room.diceValue)
+   688→    if (checkWinner(room)) return
+   689→
+   690→    room.diceRolled = false
+   691→    room.diceValue = null
+   692→    room.movableTokenIds = []
+   693→
+   694→    if (result.extraTurn) {
+   695→      room.turnEndsAt = Date.now() + 30000
+   696→      broadcastRoomState(room)
+   697→    } else {
+   698→      nextTurn(room)
+   699→    }
+   700→  })
+   701→
+   702→  // ---------- GAME: PASS TURN ----------
+   703→  socket.on('game:pass', () => {
+   704→    const roomId = socketToRoom.get(socket.id)
+   705→    if (!roomId) return
+   706→    const room = rooms.get(roomId)
+   707→    if (!room || room.status !== 'PLAYING') return
+   708→    if (room.currentTurn !== socket.id) return
+   709→    room.diceRolled = false
+   710→    room.diceValue = null
+   711→    room.movableTokenIds = []
+   712→    nextTurn(room)
+   713→  })
+   714→
+   715→  // ---------- LIVE STREAM ----------
+   716→  socket.on('stream:join', (data: { streamId: string; userId: string; username: string; avatar: string }) => {
+   717→    let stream = streams.get(data.streamId)
+   718→    if (!stream) {
+   719→      stream = {
+   720→        id: data.streamId,
+   721→        title: `Live de ${data.username}`,
+   722→        streamerId: data.userId,
+   723→        streamerUsername: data.username,
+   724→        streamerAvatar: data.avatar,
+   725→        viewers: new Map(),
+   726→        chatMessages: [],
+   727→        isLive: true,
+   728→      }
+   729→      streams.set(data.streamId, stream)
+   730→    }
+   731→    stream.viewers.set(socket.id, {
+   732→      socketId: socket.id,
+   733→      userId: data.userId,
+   734→      username: data.username,
+   735→      avatar: data.avatar,
+   736→      donation: 0,
+   737→    })
+   738→    socketToStream.set(socket.id, data.streamId)
+   739→    socket.join(`stream:${data.streamId}`)
+   740→    socket.emit('stream:state', {
+   741→      viewerCount: stream.viewers.size,
+   742→      messages: stream.chatMessages.slice(-50),
+   743→    })
+   744→    io.to(`stream:${data.streamId}`).emit('stream:viewer-count', { count: stream.viewers.size })
+   745→  })
+   746→
+   747→  socket.on('stream:chat', (data: { content: string }) => {
+   748→    const streamId = socketToStream.get(socket.id)
+   749→    if (!streamId) return
+   750→    const stream = streams.get(streamId)
+   751→    if (!stream) return
+   752→    const user = socketToUser.get(socket.id)
+   753→    if (!user) return
+   754→    const msg: ChatMsg = {
+   755→      id: genId(), userId: user.userId, username: user.username, avatar: user.avatar,
+   756→      content: String(data.content || '').slice(0, 300), type: 'USER', timestamp: Date.now(),
+   757→    }
+   758→    stream.chatMessages.push(msg)
+   759→    io.to(`stream:${streamId}`).emit('stream:chat:message', msg)
+   760→  })
+   761→
+   762→  socket.on('stream:donate', (data: { amount: number }) => {
+   763→    const streamId = socketToStream.get(socket.id)
+   764→    if (!streamId) return
+   765→    const stream = streams.get(streamId)
+   766→    if (!stream) return
+   767→    const user = socketToUser.get(socket.id)
+   768→    if (!user) return
+   769→    const amount = Math.max(1, Number(data.amount) || 0)
+   770→    const msg: ChatMsg = {
+   771→      id: genId(), userId: user.userId, username: user.username, avatar: user.avatar,
+   772→      content: `💰 Doou ${amount.toLocaleString('pt-AO')} Kz!`, type: 'EMOTE', timestamp: Date.now(),
+   773→    }
+   774→    stream.chatMessages.push(msg)
+   775→    io.to(`stream:${streamId}`).emit('stream:chat:message', msg)
+   776→    io.to(`stream:${streamId}`).emit('stream:donation', {
+   777→      from: user.username, avatar: user.avatar, amount,
+   778→    })
+   779→  })
+   780→
+   781→  socket.on('stream:leave', () => {
+   782→    const streamId = socketToStream.get(socket.id)
+   783→    if (!streamId) return
+   784→    const stream = streams.get(streamId)
+   785→    if (stream) {
+   786→      stream.viewers.delete(socket.id)
+   787→      io.to(`stream:${streamId}`).emit('stream:viewer-count', { count: stream.viewers.size })
+   788→    }
+   789→    socket.leave(`stream:${streamId}`)
+   790→    socketToStream.delete(socket.id)
+   791→  })
+   792→
+   793→  // ---------- DISCONNECT ----------
+   794→  socket.on('disconnect', () => {
+   795→    const roomId = socketToRoom.get(socket.id)
+   796→    if (roomId) {
+   797→      const room = rooms.get(roomId)
+   798→      if (room) {
+   799→        const player = room.players.get(socket.id)
+   800→        if (player) {
+   801→          room.players.delete(socket.id)
+   802→          room.chatMessages.push(sysMsg(`${player.username} desconectou-se.`))
+   803→        }
+   804→        if (room.players.size === 0) {
+   805→          rooms.delete(roomId)
+   806→        } else {
+   807→          if (player?.isHost) {
+   808→            const next = Array.from(room.players.values())[0]
+   809→            next.isHost = true
+   810→          }
+   811→          if (room.currentTurn === socket.id) {
+   812→            nextTurn(room)
+   813→          } else {
+   814→            broadcastRoomState(room)
+   815→          }
+   816→        }
+   817→      }
+   818→    }
+   819→    const streamId = socketToStream.get(socket.id)
+   820→    if (streamId) {
+   821→      const stream = streams.get(streamId)
+   822→      if (stream) {
+   823→        stream.viewers.delete(socket.id)
+   824→        io.to(`stream:${streamId}`).emit('stream:viewer-count', { count: stream.viewers.size })
+   825→      }
+   826→    }
+   827→    // Cleanup spectator entry
+   828→    const spectatedId = socketToSpectatedRoom.get(socket.id)
+   829→    if (spectatedId) {
+   830→      const r = rooms.get(spectatedId)
+   831→      if (r) r.spectators.delete(socket.id)
+   832→    }
+   833→    socketToRoom.delete(socket.id)
+   834→    socketToStream.delete(socket.id)
+   835→    socketToSpectatedRoom.delete(socket.id)
+   836→    socketToUser.delete(socket.id)
+   837→    console.log(`[socket] disconnected: ${socket.id}`)
+   838→  })
+   839→
+   840→  socket.on('error', (err) => {
+   841→    console.error(`[socket] error ${socket.id}:`, err)
+   842→  })
+   843→})
+   844→
+   845→// ============================================================
+   846→// Global stats broadcast — every 10s, send the current online
+   847→// count, active rooms count, and total players to every socket.
+   848→// ============================================================
+   849→function computeGlobalStats() {
+   850→  let totalPlayers = 0
+   851→  let activeRooms = 0
+   852→  for (const r of rooms.values()) {
+   853→    if (r.status === 'PLAYING' || r.status === 'COUNTDOWN' || r.status === 'WAITING') {
+   854→      activeRooms += 1
+   855→      totalPlayers += r.players.size
+   856→    }
+   857→  }
+   858→  return {
+   859→    onlineCount: socketToUser.size,
+   860→    activeRooms,
+   861→    totalPlayers,
+   862→  }
+   863→}
+   864→setInterval(() => {
+   865→  const stats = computeGlobalStats()
+   866→  io.emit('global:stats', stats)
+   867→}, 10_000)
+   868→
+   869→const PORT = 3003
+   870→httpServer.listen(PORT, () => {
+   871→  console.log(`🎮 Não Te Irritas game service running on port ${PORT}`)
+   872→})
+   873→
+   874→process.on('SIGTERM', () => { httpServer.close(() => process.exit(0)) })
+   875→process.on('SIGINT', () => { httpServer.close(() => process.exit(0)) })
+   876→

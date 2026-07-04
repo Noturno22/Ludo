@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -22,18 +21,12 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { useAuthStore, useNavStore, useToast } from "@/lib/stores";
+import { useSettingsStore } from "@/lib/settings-store";
 import { cn } from "@/lib/utils";
 import { playClick } from "@/lib/sounds";
 
-const SOUND_KEY = "nti-sound-enabled";
-const VIBRATE_KEY = "nti-vibrate-enabled";
-const PUSH_KEY = "nti-push-enabled";
-const PRIVACY_KEY = "nti-show-online";
-const LANG_KEY = "nti-lang";
-const THEME_KEY = "nti-theme";
-
 type Lang = "PT" | "EN";
-type Theme = "DARK" | "AUTO";
+type Theme = "Dark" | "Auto";
 
 export default function SettingsScreen() {
   const back = useNavStore((s) => s.back);
@@ -41,51 +34,29 @@ export default function SettingsScreen() {
   const { logout, user } = useAuthStore();
   const toast = useToast();
 
-  const [sound, setSound] = useState(true);
-  const [vibrate, setVibrate] = useState(true);
-  const [push, setPush] = useState(true);
-  const [showOnline, setShowOnline] = useState(true);
-  const [lang, setLang] = useState<Lang>("PT");
-  const [theme, setTheme] = useState<Theme>("DARK");
-
-  // Hydrate from localStorage
-  useEffect(() => {
-    try {
-      const s = localStorage.getItem(SOUND_KEY);
-      if (s !== null) setSound(s === "true");
-      const v = localStorage.getItem(VIBRATE_KEY);
-      if (v !== null) setVibrate(v === "true");
-      const p = localStorage.getItem(PUSH_KEY);
-      if (p !== null) setPush(p === "true");
-      const pr = localStorage.getItem(PRIVACY_KEY);
-      if (pr !== null) setShowOnline(pr === "true");
-      const l = localStorage.getItem(LANG_KEY) as Lang | null;
-      if (l === "PT" || l === "EN") setLang(l);
-      const t = localStorage.getItem(THEME_KEY) as Theme | null;
-      if (t === "DARK" || t === "AUTO") setTheme(t);
-    } catch {
-      /* ignore */
-    }
-  }, []);
-
-  function persist(key: string, value: boolean | string) {
-    try {
-      localStorage.setItem(key, String(value));
-    } catch {
-      /* ignore */
-    }
-  }
+  // Subscribe to the shared settings store — changes are reactive across
+  // every component that reads from the same store (ProfileScreen, etc).
+  const sound = useSettingsStore((s) => s.sound);
+  const vibrate = useSettingsStore((s) => s.vibration);
+  const push = useSettingsStore((s) => s.pushNotifications);
+  const showOnline = useSettingsStore((s) => s.showOnlineStatus);
+  const lang = useSettingsStore((s) => s.language);
+  const theme = useSettingsStore((s) => s.theme);
+  const setSound = useSettingsStore((s) => s.setSound);
+  const setVibration = useSettingsStore((s) => s.setVibration);
+  const setPush = useSettingsStore((s) => s.setPush);
+  const setShowOnline = useSettingsStore((s) => s.setShowOnline);
+  const setLang = useSettingsStore((s) => s.setLanguage);
+  const setTheme = useSettingsStore((s) => s.setTheme);
 
   function toggleSound(v: boolean) {
     setSound(v);
-    persist(SOUND_KEY, v);
     if (v) playClick();
     toast.info(v ? "Sons ativados" : "Sons desativados", v ? "Efeitos sonoros vão tocar." : "Modo silencioso.");
   }
 
   function toggleVibrate(v: boolean) {
-    setVibrate(v);
-    persist(VIBRATE_KEY, v);
+    setVibration(v);
     if (v && typeof navigator !== "undefined" && "vibrate" in navigator) {
       navigator.vibrate?.(40);
     }
@@ -93,25 +64,21 @@ export default function SettingsScreen() {
 
   function togglePush(v: boolean) {
     setPush(v);
-    persist(PUSH_KEY, v);
     toast.info(v ? "Notificações ativadas" : "Notificações desativadas");
   }
 
   function toggleOnline(v: boolean) {
     setShowOnline(v);
-    persist(PRIVACY_KEY, v);
   }
 
   function changeLang(l: Lang) {
     setLang(l);
-    persist(LANG_KEY, l);
     toast.info("Idioma", l === "PT" ? "Português (Angola)" : "Inglês");
   }
 
   function changeTheme(t: Theme) {
     setTheme(t);
-    persist(THEME_KEY, t);
-    toast.info("Tema", t === "DARK" ? "Modo escuro" : "Automático (sistema)");
+    toast.info("Tema", t === "Dark" ? "Modo escuro" : "Automático (sistema)");
   }
 
   function handleLogout() {
@@ -186,11 +153,11 @@ export default function SettingsScreen() {
             onChange={(v) => changeLang(v as Lang)}
           />
         </Row>
-        <Row icon={theme === "DARK" ? <Moon className="h-4 w-4 text-blue-400" /> : <Sun className="h-4 w-4 text-amber-400" />} label="Tema" hint="Escuro / Automático">
+        <Row icon={theme === "Dark" ? <Moon className="h-4 w-4 text-blue-400" /> : <Sun className="h-4 w-4 text-amber-400" />} label="Tema" hint="Escuro / Automático">
           <Segmented
             options={[
-              { value: "DARK", label: "Dark" },
-              { value: "AUTO", label: "Auto" },
+              { value: "Dark", label: "Dark" },
+              { value: "Auto", label: "Auto" },
             ]}
             value={theme}
             onChange={(v) => changeTheme(v as Theme)}
@@ -211,7 +178,7 @@ export default function SettingsScreen() {
 
       {/* About */}
       <Section title="Sobre">
-        <Row icon={<Info className="h-4 w-4 text-blue-400" />} label="Versão" hint="Não Te Irritas v1.2.0" />
+        <Row icon={<Info className="h-4 w-4 text-blue-400" />} label="Versão" hint="Não Te Irritas v1.3.0" />
         <Row icon={<FileText className="h-4 w-4 text-muted-foreground" />} label="Termos e Condições" hint="Atualizado a Janeiro 2025">
           <Button
             size="sm"

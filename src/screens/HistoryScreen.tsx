@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowLeft,
@@ -11,12 +11,24 @@ import {
   TrendingUp,
   Coins,
   Percent,
+  Loader2,
 } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useAuthStore, useNavStore } from "@/lib/stores";
 import { cn, formatKz } from "@/lib/utils";
+import { api } from "@/lib/api";
 
 type Result = "WIN" | "LOSS";
+
+interface ServerGame {
+  id: string;
+  roomName: string;
+  opponent: string;
+  result: Result;
+  amount: number;
+  durationSec: number;
+  playedAt: string;
+}
 
 interface PastGame {
   id: string;
@@ -29,18 +41,36 @@ interface PastGame {
   durationMin: number;
 }
 
-const PAST_GAMES: PastGame[] = [
-  { id: "h1", date: "Hoje, 14:32", roomName: "Sala cmr6s", opponent: "xandao", opponentAvatar: "🐉", result: "WIN", amount: 2000, durationMin: 8 },
-  { id: "h2", date: "Hoje, 12:18", roomName: "Sala K9X82Z", opponent: "kikuxo", opponentAvatar: "🎲", result: "WIN", amount: 1500, durationMin: 6 },
-  { id: "h3", date: "Ontem, 21:05", roomName: "Torneio Dourado", opponent: "AnabelaP", opponentAvatar: "🦊", result: "LOSS", amount: -5000, durationMin: 14 },
-  { id: "h4", date: "Ontem, 19:42", roomName: "Sala RPQ7L1", opponent: "tobias", opponentAvatar: "🦁", result: "WIN", amount: 1000, durationMin: 5 },
-  { id: "h5", date: "Ontem, 18:11", roomName: "Sala 8Z2VBN", opponent: "zefera", opponentAvatar: "🦅", result: "LOSS", amount: -800, durationMin: 4 },
-  { id: "h6", date: "2 dias atrás, 22:30", roomName: "Copa Luanda", opponent: "DonaMarta", opponentAvatar: "👑", result: "WIN", amount: 12000, durationMin: 18 },
-  { id: "h7", date: "3 dias atrás, 17:55", roomName: "Sala 4M9XPL", opponent: "lu_bnf", opponentAvatar: "🐯", result: "WIN", amount: 2500, durationMin: 9 },
-  { id: "h8", date: "4 dias atrás, 16:20", roomName: "Sala T5R2EW", opponent: "mc_vivo", opponentAvatar: "🎤", result: "LOSS", amount: -1200, durationMin: 7 },
-  { id: "h9", date: "5 dias atrás, 14:00", roomName: "Sala Q8W1ER", opponent: "nany_q", opponentAvatar: "🦋", result: "WIN", amount: 3000, durationMin: 11 },
-  { id: "h10", date: "6 dias atrás, 21:45", roomName: "Sala Y3U9IO", opponent: "bruninh0", opponentAvatar: "🚀", result: "LOSS", amount: -500, durationMin: 3 },
-];
+const OPPONENT_AVATARS: Record<string, string> = {
+  xandao: "🐉",
+  kikuxo: "🎲",
+  AnabelaP: "🦊",
+  tobias: "🦁",
+  zefera: "🦅",
+  DonaMarta: "👑",
+  lu_bnf: "🐯",
+  mc_vivo: "🎤",
+  nany_q: "🦋",
+  bruninh0: "🚀",
+};
+
+function avatarFor(name: string) {
+  return OPPONENT_AVATARS[name] || "🎮";
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const yesterday = new Date(now.getTime() - 86400_000);
+  const sameYesterday = d.toDateString() === yesterday.toDateString();
+  const time = d.toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" });
+  if (sameDay) return `Hoje, ${time}`;
+  if (sameYesterday) return `Ontem, ${time}`;
+  const daysAgo = Math.floor((now.getTime() - d.getTime()) / 86400_000);
+  if (daysAgo < 7) return `${daysAgo} dias atrás, ${time}`;
+  return d.toLocaleDateString("pt-AO") + ", " + time;
+}
 
 type Filter = "ALL" | "WINS" | "LOSSES";
 
@@ -54,21 +84,58 @@ export default function HistoryScreen() {
   const back = useNavStore((s) => s.back);
   const { user } = useAuthStore();
   const [filter, setFilter] = useState<Filter>("ALL");
+  const [games, setGames] = useState<PastGame[] | null>(null);
 
-  const stats = useMemo(() => {
-    const total = PAST_GAMES.length;
-    const wins = PAST_GAMES.filter((g) => g.result === "WIN").length;
-    const losses = total - wins;
-    const winRate = total > 0 ? Math.round((wins / total) * 100) : 0;
-    const earnings = PAST_GAMES.reduce((a, g) => a + g.amount, 0);
-    return { total, wins, losses, winRate, earnings };
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api<{ history: ServerGame[] }>("/api/history");
+        if (cancelled) return;
+        const mapped: PastGame[] = res.history.map((g) => ({
+          id: g.id,
+          date: formatDate(g.playedAt),
+          roomName: g.roomName,
+          opponent: g.opponent,
+          opponentAvatar: avatarFor(g.opponent),
+          result: g.result as Result,
+          amount: g.amount,
+          durationMin: Math.max(1, Math.round(g.durationSec / 60)),
+        }));
+        setGames(mapped);
+      } catch {
+        if (!cancelled) setGames([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  const stats = useMemo(() => {
+    if (!games) return { total: 0, wins: 0, losses: 0, winRate: 0, earnings: 0 };
+    const total = games.length;
+    const wins = games.filter((g) => g.result === "WIN").length;
+    const losses = total - wins;
+    const winRate = total > 0 ? Math.round((wins / total) * 100) : 0;
+    const earnings = games.reduce((a, g) => a + g.amount, 0);
+    return { total, wins, losses, winRate, earnings };
+  }, [games]);
+
   const filtered = useMemo(() => {
-    if (filter === "ALL") return PAST_GAMES;
-    if (filter === "WINS") return PAST_GAMES.filter((g) => g.result === "WIN");
-    return PAST_GAMES.filter((g) => g.result === "LOSS");
-  }, [filter]);
+    if (!games) return [];
+    if (filter === "ALL") return games;
+    if (filter === "WINS") return games.filter((g) => g.result === "WIN");
+    return games.filter((g) => g.result === "LOSS");
+  }, [games, filter]);
+
+  if (!games) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-gold" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen px-4 py-4">
@@ -149,7 +216,7 @@ export default function HistoryScreen() {
       </div>
 
       <p className="mt-6 text-center text-[10px] text-muted-foreground">
-        Histórico dos últimos 30 dias • {stats.total} partidas
+        Histórico guardado no servidor • {stats.total} partidas
       </p>
     </div>
   );

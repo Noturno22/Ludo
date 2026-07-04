@@ -43,7 +43,6 @@ interface Player {
   tokens: Token[];
   tokensAtBase: number;
   tokensFinished: number;
-  // legacy field kept for type compat with old room payloads
   position?: number;
 }
 
@@ -76,6 +75,20 @@ interface RoomState {
 }
 
 const COLOR_SLOTS = ["red", "green", "yellow", "blue"] as const;
+const REACTION_EMOJIS = ["👍", "🔥", "😂", "😮", "❤️", "🎉"];
+
+interface FloatingReaction {
+  id: string;
+  emoji: string;
+  username: string;
+  x: number; // percentage 0..100
+}
+
+interface TrailDot {
+  id: string;
+  x: number;
+  y: number;
+}
 
 export default function GameScreen() {
   const navigate = useNavStore((s) => s.navigate);
@@ -88,16 +101,58 @@ export default function GameScreen() {
   const [rolling, setRolling] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [chatInput, setChatInput] = useState("");
-  const [winner, setWinner] = useState<Player | null>(null);
+  const [winner, setWinner] = useState<{
+    userId: string;
+    username: string;
+    avatar: string;
+    prizePool: number;
+  } | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [turnRemaining, setTurnRemaining] = useState<number>(30);
   const [demoBadge, setDemoBadge] = useState(false);
   const [rollHistory, setRollHistory] = useState<number[]>([]);
   const [showSparkles, setShowSparkles] = useState(false);
+  const [reactions, setReactions] = useState<FloatingReaction[]>([]);
+  const [trailDots, setTrailDots] = useState<TrailDot[]>([]);
+  const [showTurnBanner, setShowTurnBanner] = useState(false);
+  const [showConfetti, setShowConfetti] = useState(false);
   const socketRef = useRef<ReturnType<typeof getSocket> | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   // Track which tokens are off-base so we can detect captures
   const prevProgressRef = useRef<Record<string, number>>({});
+  // Track previous currentTurn to detect when it becomes MY turn
+  const prevTurnRef = useRef<string | null>(null);
+  // Track previous token position to render the trail
+  const prevTokenCellRef = useRef<Record<string, [number, number]>>({});
+  // Track whether we've already saved a replay for this game
+  const replaySavedRef = useRef<boolean>(false);
+
+  // Save a replay entry to the server (best-effort, fire-and-forget).
+  // Declared before the useEffect that calls it so the lint rule is happy.
+  async function saveReplay(w: {
+    userId: string;
+    username: string;
+    prizePool: number;
+    roomName?: string;
+    moves?: unknown[];
+  }) {
+    try {
+      await api("/api/replay", {
+        method: "POST",
+        body: {
+          roomId,
+          roomName: w.roomName || "Sala",
+          winnerId: w.userId,
+          winnerName: w.username,
+          prizePool: w.prizePool,
+          moves: w.moves || [],
+          durationSec: 0,
+        },
+      });
+    } catch {
+      /* best-effort */
+    }
+  }
 
   // Connect socket
   useEffect(() => {
@@ -127,7 +182,6 @@ export default function GameScreen() {
         for (const t of p.tokens) {
           const key = `${p.userId}-${t.id}`;
           const prev = prevProgressRef.current[key];
-          // If a token that was on the path is now back at base, it was captured
           if (prev !== undefined && prev >= 0 && t.progress === -1) {
             captured = true;
           }
@@ -135,44 +189,106 @@ export default function GameScreen() {
         }
       }
       if (captured) playCapture();
+
+      // Detect turn change to ME → show banner
+      const me = s.players.find((p) => p.userId === user.id);
+      if (me && s.status === "PLAYING") {
+        if (
+          prevTurnRef.current !== null &&
+          prevTurnRef.current !== s.currentTurn &&
+          s.currentTurn === me.socketId
+        ) {
+          setShowTurnBanner(true);
+          setTimeout(() => setShowTurnBanner(false), 2000);
+        }
+        prevTurnRef.current = s.currentTurn;
+      }
+
       setRoom(s);
     };
     const onDice = (d: { value: number; rolledBy: string; movableTokenIds?: number[] }) => {
       setRolling(false);
-      // Update roll history
       setRollHistory((h) => [d.value, ...h].slice(0, 5));
-      // Sound + sparkle burst
       playDiceRoll();
       setShowSparkles(true);
       setTimeout(() => setShowSparkles(false), 700);
-      // Optional UX nudge
-      if (d.rolledBy === sock.id && d.movableTokenIds && d.movableTokenIds.length > 1) {
-        // Player has to choose — highlight handled by movableTokenIds
-      }
     };
-    const onMoveUpdate = () => {
+    const onMoveUpdate = (info: {
+      socketId: string;
+      userId: string;
+      username: string;
+      color: string;
+      tokenId: number;
+      progress: number;
+      captured?: boolean;
+      finished?: boolean;
+    }) => {
       playMove();
-      // server emits room:state immediately after, so no extra work needed
+      // Render a fading trail behind the moving token. We position the dots
+      // using the previously-stored cell coordinate, then the new coordinate
+      // is computed from the player's color + new token progress.
+      const newCoord = tokenToCoord(info.color, info.progress);
+      const key = `${info.userId}-${info.tokenId}`;
+      const prevCoord = prevTokenCellRef.current[key];
+      if (prevCoord && newCoord) {
+        // Linearly interpolate 5 dots along the line for a smooth trail
+        const dots: TrailDot[] = [];
+        for (let i = 1; i <= 5; i++) {
+          const t = i / 6;
+          const r = prevCoord[0] + (newCoord[0] - prevCoord[0]) * t;
+          const c = prevCoord[1] + (newCoord[1] - prevCoord[1]) * t;
+          // Convert grid (r,c) → percentage of the 15x15 board
+          dots.push({
+            id: `${key}-${i}-${Date.now()}`,
+            x: (c / 14) * 100,
+            y: (r / 14) * 100,
+          });
+        }
+        setTrailDots((cur) => [...cur, ...dots]);
+        // Auto-clear after the animation completes
+        setTimeout(() => {
+          setTrailDots((cur) => cur.filter((d) => !dots.some((x) => x.id === d.id)));
+        }, 900);
+      }
+      if (newCoord) prevTokenCellRef.current[key] = newCoord;
     };
-    const onWinner = (w: { userId: string; username: string; avatar: string; prizePool: number }) => {
-      const p = room?.players.find((x) => x.userId === w.userId);
-      setWinner(
-        p || ({
-          ...w,
-          color: "red" as const,
-          socketId: "",
-          isHost: false,
-          isReady: true,
-          tokens: [],
-          tokensAtBase: 0,
-          tokensFinished: 4,
-        })
-      );
+    const onWinner = (w: {
+      userId: string;
+      username: string;
+      avatar: string;
+      prizePool: number;
+      roomName?: string;
+      moves?: unknown[];
+    }) => {
+      setWinner({
+        userId: w.userId,
+        username: w.username,
+        avatar: w.avatar,
+        prizePool: w.prizePool,
+      });
       playWin();
+      // Confetti only if I won
+      if (w.userId === user.id) {
+        setShowConfetti(true);
+        setTimeout(() => setShowConfetti(false), 4000);
+      }
+      // Save a replay entry (client-side, fire-and-forget)
+      if (!replaySavedRef.current && w.moves) {
+        replaySavedRef.current = true;
+        saveReplay(w).catch(() => {});
+      }
       api<WalletInfo>("/api/wallet/balance").then(setWallet).catch(() => {});
     };
     const onChat = (m: ChatMsg) => {
       setRoom((r) => (r ? { ...r, chatMessages: [...r.chatMessages, m] } : r));
+    };
+    const onReaction = (r: { emoji: string; userId: string; username: string }) => {
+      const id = Math.random().toString(36).slice(2, 10);
+      const x = 10 + Math.random() * 80;
+      setReactions((cur) => [...cur, { id, emoji: r.emoji, username: r.username, x }]);
+      setTimeout(() => {
+        setReactions((cur) => cur.filter((rr) => rr.id !== id));
+      }, 2200);
     };
     const onErr = (e: { message: string }) => toast.error("Ação inválida", e.message);
 
@@ -181,6 +297,7 @@ export default function GameScreen() {
     sock.on("game:move-update", onMoveUpdate);
     sock.on("game:winner", onWinner);
     sock.on("chat:message", onChat);
+    sock.on("game:reaction", onReaction);
     sock.on("game:error", onErr);
 
     return () => {
@@ -190,6 +307,7 @@ export default function GameScreen() {
       sock.off("game:move-update", onMoveUpdate);
       sock.off("game:winner", onWinner);
       sock.off("chat:message", onChat);
+      sock.off("game:reaction", onReaction);
       sock.off("game:error", onErr);
     };
   }, [roomId, user?.id]);
@@ -260,6 +378,10 @@ export default function GameScreen() {
     setChatInput("");
   }
 
+  function sendReaction(emoji: string) {
+    socketRef.current?.emit("game:reaction", { emoji });
+  }
+
   if (!room) {
     return (
       <div className="flex min-h-screen items-center justify-center">
@@ -269,7 +391,7 @@ export default function GameScreen() {
   }
 
   return (
-    <div className="min-h-screen px-3 py-3">
+    <div className="relative min-h-screen px-3 py-3">
       <header className="flex items-center justify-between gap-2">
         <button onClick={leaveGame} className="rounded-full p-1.5 hover:bg-white/5">
           <ArrowLeft className="h-5 w-5" />
@@ -291,6 +413,49 @@ export default function GameScreen() {
           <MessageSquare className="h-5 w-5" />
         </Button>
       </header>
+
+      {/* Turn change banner */}
+      <AnimatePresence>
+        {showTurnBanner && (
+          <motion.div
+            initial={{ y: -60, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: -60, opacity: 0 }}
+            transition={{ type: "spring", damping: 22, stiffness: 280 }}
+            className="fixed inset-x-0 top-2 z-50 mx-auto flex max-w-[420px] justify-center"
+          >
+            <div className="glow-gold rounded-full bg-gradient-to-r from-gold via-amber-400 to-amber-600 px-6 py-2 text-sm font-extrabold text-black shadow-2xl">
+              🎉 Tua vez!
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Confetti overlay */}
+      <AnimatePresence>
+        {showConfetti && <Confetti />}
+      </AnimatePresence>
+
+      {/* Floating reactions overlay */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 mx-auto max-w-[440px]">
+        <AnimatePresence>
+          {reactions.map((r) => (
+            <motion.div
+              key={r.id}
+              initial={{ y: 0, opacity: 1, scale: 0.5, x: `${r.x}%` }}
+              animate={{ y: -300, opacity: 0, scale: 1.5 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 2, ease: "easeOut" }}
+              className="absolute bottom-20 -translate-x-1/2 flex flex-col items-center"
+            >
+              <span className="text-4xl drop-shadow-[0_0_6px_rgba(0,0,0,0.8)]">{r.emoji}</span>
+              <span className="mt-0.5 rounded-full bg-black/60 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                {r.username}
+              </span>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
 
       {/* Players row */}
       <div className="mt-2 grid grid-cols-4 gap-2">
@@ -320,7 +485,6 @@ export default function GameScreen() {
             </div>
           );
         })}
-        {/* Empty slots */}
         {Array.from({ length: Math.max(0, room.maxPlayers - room.players.length) }).map((_, i) => (
           <div
             key={`empty-${i}`}
@@ -372,6 +536,7 @@ export default function GameScreen() {
           movableTokenIds={movableTokenIds}
           isMyTurn={isMyTurn && !!room.diceRolled}
           onSelectToken={selectToken}
+          trailDots={trailDots}
         />
       </div>
 
@@ -432,6 +597,20 @@ export default function GameScreen() {
         )}
       </div>
 
+      {/* Reaction bar */}
+      <div className="no-scrollbar mt-3 flex items-center justify-between gap-1 overflow-x-auto rounded-2xl bg-white/[0.03] p-2">
+        {REACTION_EMOJIS.map((emoji) => (
+          <button
+            key={emoji}
+            onClick={() => sendReaction(emoji)}
+            className="card-press flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/5 text-2xl transition-transform hover:scale-110 hover:bg-white/10"
+            aria-label={`Reagir com ${emoji}`}
+          >
+            {emoji}
+          </button>
+        ))}
+      </div>
+
       {/* Chat drawer */}
       <AnimatePresence>
         {showChat && (
@@ -474,7 +653,9 @@ export default function GameScreen() {
       <Dialog open={!!winner} onOpenChange={(o) => !o && reset("home")}>
         <DialogContent className="border-gold/40 bg-gradient-to-br from-purple/40 to-background">
           <DialogHeader>
-            <DialogTitle className="text-center text-2xl">🏆 VITÓRIA!</DialogTitle>
+            <DialogTitle className="text-center text-2xl">
+              {winner?.userId === user?.id ? "🏆 VITÓRIA!" : "🎉 Parabéns!"}
+            </DialogTitle>
           </DialogHeader>
           <div className="flex flex-col items-center gap-3 py-4 text-center">
             <motion.div
@@ -486,7 +667,9 @@ export default function GameScreen() {
               {winner?.avatar || "🏆"}
             </motion.div>
             <p className="text-xl font-extrabold text-gold">{winner?.username}</p>
-            <p className="text-sm text-muted-foreground">Ganhou a partida!</p>
+            <p className="text-sm text-muted-foreground">
+              {winner?.userId === user?.id ? "Ganhaste a partida!" : `Venceu a partida`}
+            </p>
             <div className="rounded-xl bg-emerald/15 px-4 py-2">
               <p className="text-xs text-muted-foreground">Prémio</p>
               <p className="text-lg font-bold text-emerald">{formatKz(room.prizePool)}</p>
@@ -512,6 +695,45 @@ function countFinished(tokens: Token[] | undefined): number {
 function currentTurnName(room: RoomState): string {
   const p = room.players.find((x) => x.socketId === room.currentTurn);
   return p?.username || "—";
+}
+
+// =====================================================================
+// Confetti — 100 particles falling from top with random rotation
+// =====================================================================
+function Confetti() {
+  const colors = ["#FFD700", "#A855F7", "#10B981", "#FBBF24", "#F59E0B"];
+  const particles = useMemo(
+    () =>
+      Array.from({ length: 100 }).map((_, i) => ({
+        id: i,
+        x: Math.random() * 100,
+        delay: Math.random() * 0.6,
+        duration: 2.5 + Math.random() * 1.5,
+        color: colors[i % colors.length],
+        rotate: Math.random() * 720 - 360,
+        size: 6 + Math.random() * 8,
+      })),
+    [],
+  );
+  return (
+    <motion.div
+      initial={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.6 }}
+      className="pointer-events-none fixed inset-0 z-[90] overflow-hidden"
+    >
+      {particles.map((p) => (
+        <motion.span
+          key={p.id}
+          initial={{ y: -40, x: `${p.x}%`, opacity: 1, rotate: 0 }}
+          animate={{ y: "110vh", opacity: 0, rotate: p.rotate }}
+          transition={{ duration: p.duration, delay: p.delay, ease: "easeIn" }}
+          className="absolute top-0 rounded-sm"
+          style={{ width: p.size, height: p.size * 0.5, background: p.color }}
+        />
+      ))}
+    </motion.div>
+  );
 }
 
 // =====================================================================
@@ -599,10 +821,6 @@ function Dice({
 
 /** Real-die pip layouts. */
 function Pips({ n, rolled }: { n: number; rolled: boolean }) {
-  // positions on a 3x3 grid using grid-area names
-  // grid layout: 1 2 3
-  //              4 5 6
-  //              7 8 9
   const layouts: Record<number, number[]> = {
     1: [5],
     2: [1, 9],
@@ -635,7 +853,7 @@ function Pips({ n, rolled }: { n: number; rolled: boolean }) {
 }
 
 // =====================================================================
-// Ludo board (15x15 grid) — 4 tokens per player
+// Ludo board (15x15 grid) — 4 tokens per player + token movement trail
 // =====================================================================
 function Board({
   room,
@@ -643,14 +861,15 @@ function Board({
   movableTokenIds,
   isMyTurn,
   onSelectToken,
+  trailDots,
 }: {
   room: RoomState;
   myUserId?: string;
   movableTokenIds: number[];
   isMyTurn: boolean;
   onSelectToken: (tokenId: number) => void;
+  trailDots: TrailDot[];
 }) {
-  // Map (row,col) -> tokens at that cell
   const cellTokens = useMemo(() => {
     const map = new Map<string, Array<{ player: Player; token: Token }>>();
     for (const p of room.players) {
@@ -667,15 +886,12 @@ function Board({
     return map;
   }, [room.players]);
 
-  // Map of (color,tokenId) -> is movable & is mine
   const movableSet = useMemo(() => {
     const s = new Set<string>();
     if (isMyTurn) {
       const me = room.players.find((p) => p.userId === myUserId);
       if (me) {
-        for (const id of movableTokenIds) {
-          s.add(`${me.color}-${id}`);
-        }
+        for (const id of movableTokenIds) s.add(`${me.color}-${id}`);
       }
     }
     return s;
@@ -686,32 +902,23 @@ function Board({
   const isBaseCell = (r: number, c: number): string | null => {
     for (const color of COLOR_SLOTS) {
       const corner = BASE_CORNERS[color];
-      if (r >= corner.r0 && r <= corner.r1 && c >= corner.c0 && c <= corner.c1) {
-        return color;
-      }
+      if (r >= corner.r0 && r <= corner.r1 && c >= corner.c0 && c <= corner.c1) return color;
     }
     return null;
   };
-
   const isPathCell = (r: number, c: number) => PATH.some(([pr, pc]) => pr === r && pc === c);
-
   const isHomeStretch = (r: number, c: number): string | null => {
     for (const color of Object.keys(HOME_STRETCH)) {
       if (HOME_STRETCH[color].some(([hr, hc]) => hr === r && hc === c)) return color;
     }
     return null;
   };
-
   const isCenter = (r: number, c: number) => r >= 6 && r <= 8 && c >= 6 && c <= 8;
-
-  // Is this a safe-square on the main path?
   const isSafePathCell = (r: number, c: number) => {
     const idx = PATH.findIndex(([pr, pc]) => pr === r && pc === c);
     if (idx < 0) return false;
     return SAFE_SQUARES.has(idx);
   };
-
-  // Is this the entry-point cell of a color? Returns color or null.
   const entryColor = (r: number, c: number): string | null => {
     for (const color of COLOR_SLOTS) {
       const startIdx = COLOR_START[color];
@@ -720,16 +927,8 @@ function Board({
     }
     return null;
   };
+  const ENTRY_ARROWS: Record<string, string> = { red: "→", green: "↓", yellow: "←", blue: "↑" };
 
-  // Arrow direction at each color's entry cell
-  const ENTRY_ARROWS: Record<string, string> = {
-    red: "→",
-    green: "↓",
-    yellow: "←",
-    blue: "↑",
-  };
-
-  // Token count for each base color
   const baseTokenCount = (color: string): { atBase: number; total: number } => {
     const p = room.players.find((x) => x.color === color);
     if (!p) return { atBase: 0, total: 4 };
@@ -744,7 +943,7 @@ function Board({
 
   return (
     <div
-      className="grid gap-px rounded-2xl bg-white/10 p-1 ring-1 ring-white/10"
+      className="relative grid gap-px rounded-2xl bg-white/10 p-1 ring-1 ring-white/10"
       style={{
         gridTemplateColumns: "repeat(15, 1fr)",
         width: "min(92vw, 380px)",
@@ -760,16 +959,12 @@ function Board({
           const safe = isSafePathCell(r, c);
           const entry = entryColor(r, c);
           const tokens = cellTokens.get(`${r}-${c}`) || [];
-
-          // Inner token area of each base (4 slots)
           const isBaseInner =
             base &&
             ((base === "red" && r >= 1 && r <= 4 && c >= 1 && c <= 4) ||
               (base === "green" && r >= 1 && r <= 4 && c >= 10 && c <= 13) ||
               (base === "yellow" && r >= 10 && r <= 13 && c >= 10 && c <= 13) ||
               (base === "blue" && r >= 10 && r <= 13 && c >= 1 && c <= 4));
-
-          // Top-right of each base corner — show token count badge
           const isBaseCornerLabel =
             base &&
             ((base === "red" && r === 0 && c === 5) ||
@@ -783,7 +978,6 @@ function Board({
               className={cn(
                 "relative flex items-center justify-center text-[8px]",
                 base && cn(colorClass(base), "opacity-90"),
-                // Home-stretch cells: richer gradient overlay tinted by color
                 home &&
                   cn(
                     colorClass(home),
@@ -811,9 +1005,7 @@ function Board({
               )}
               {entry && !center && (
                 <span
-                  className={cn(
-                    "absolute inset-0 flex items-center justify-center text-[12px] font-bold leading-none opacity-70",
-                  )}
+                  className="absolute inset-0 flex items-center justify-center text-[12px] font-bold leading-none opacity-70"
                   style={{
                     color:
                       entry === "red"
@@ -870,13 +1062,32 @@ function Board({
           );
         })
       )}
+
+      {/* Token movement trail — gold dots that fade out, positioned over the board */}
+      <AnimatePresence>
+        {trailDots.map((d) => (
+          <motion.span
+            key={d.id}
+            initial={{ opacity: 1, scale: 1 }}
+            animate={{ opacity: 0, scale: 0.3 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.9, ease: "easeOut" }}
+            className="pointer-events-none absolute h-2 w-2 rounded-full bg-gold"
+            style={{
+              left: `${(d.x / 100) * 100}%`,
+              top: `${(d.y / 100) * 100}%`,
+              boxShadow: "0 0 6px rgba(255,215,0,0.9)",
+              transform: "translate(-50%, -50%)",
+            }}
+          />
+        ))}
+      </AnimatePresence>
     </div>
   );
 }
 
 function BaseTokens({ player, color }: { player?: Player; color: string }) {
   const tokens = player?.tokens;
-  // If the new tokens array is available, render each token's state
   if (tokens && tokens.length > 0) {
     return (
       <div className="flex flex-wrap items-center justify-center gap-0.5">
@@ -892,7 +1103,6 @@ function BaseTokens({ player, color }: { player?: Player; color: string }) {
       </div>
     );
   }
-  // Fallback: count-based view
   const count = player?.tokensAtBase ?? 0;
   return (
     <div className="flex flex-wrap items-center justify-center gap-0.5">

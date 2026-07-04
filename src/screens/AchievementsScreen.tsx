@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -12,11 +13,22 @@ import {
   MessageSquare,
   Video,
   Star,
+  Loader2,
 } from "lucide-react";
 import { useNavStore } from "@/lib/stores";
 import { cn, formatKz } from "@/lib/utils";
+import { api } from "@/lib/api";
 
-interface Achievement {
+interface ServerAchievement {
+  id: string;
+  code: string;
+  tier: string;
+  progress: number;
+  target: number;
+  unlocked: boolean;
+}
+
+interface AchievementView {
   id: string;
   icon: string;
   Icon: any;
@@ -28,99 +40,35 @@ interface Achievement {
   tier: "bronze" | "silver" | "gold" | "diamond";
 }
 
-const ACHIEVEMENTS: Achievement[] = [
-  {
-    id: "a1",
-    icon: "🏆",
-    Icon: Trophy,
-    title: "Primeira Vitória",
-    description: "Ganha o teu primeiro jogo",
-    current: 1,
-    target: 1,
-    unlocked: true,
-    tier: "bronze",
-  },
-  {
-    id: "a2",
-    icon: "💯",
-    Icon: Star,
-    title: "Cem Jogos",
-    description: "Joga 100 partidas",
-    current: 67,
-    target: 100,
-    unlocked: false,
-    tier: "silver",
-  },
-  {
-    id: "a3",
-    icon: "🎲",
-    Icon: Dices,
-    title: "Mestre do Dado",
-    description: "Lança o número 6 dez vezes",
-    current: 4,
-    target: 10,
-    unlocked: false,
-    tier: "silver",
-  },
-  {
-    id: "a4",
-    icon: "👑",
-    Icon: Crown,
-    title: "Rei das Capturas",
-    description: "Captura 50 peças adversárias",
-    current: 38,
-    target: 50,
-    unlocked: false,
-    tier: "gold",
-  },
-  {
-    id: "a5",
-    icon: "💰",
-    Icon: Coins,
-    title: "Milionário",
-    description: "Acumula 1.000.000 Kz em prémios",
-    current: 245000,
-    target: 1000000,
-    unlocked: false,
-    tier: "diamond",
-  },
-  {
-    id: "a6",
-    icon: "🔥",
-    Icon: Flame,
-    title: "Invencível",
-    description: "Vence 10 jogos seguidos",
-    current: 6,
-    target: 10,
-    unlocked: false,
-    tier: "gold",
-  },
-  {
-    id: "a7",
-    icon: "💬",
-    Icon: MessageSquare,
-    title: "Social",
-    description: "Envia 100 mensagens no chat",
-    current: 100,
-    target: 100,
-    unlocked: true,
-    tier: "bronze",
-  },
-  {
-    id: "a8",
-    icon: "📹",
-    Icon: Video,
-    title: "Streamer",
-    description: "Transmite 1 partida ao vivo",
-    current: 0,
-    target: 1,
-    unlocked: false,
-    tier: "silver",
-  },
-];
+/** Static metadata for each achievement code (icons / titles / copy). */
+const META: Record<
+  string,
+  { icon: string; Icon: any; title: string; description: string; tier: "bronze" | "silver" | "gold" | "diamond" }
+> = {
+  FIRST_WIN:     { icon: "🏆", Icon: Trophy,        title: "Primeira Vitória", description: "Ganha o teu primeiro jogo",                 tier: "bronze"  },
+  HUNDRED_GAMES: { icon: "💯", Icon: Star,          title: "Cem Jogos",         description: "Joga 100 partidas",                          tier: "silver"  },
+  DICE_MASTER:   { icon: "🎲", Icon: Dices,         title: "Mestre do Dado",    description: "Lança o número 6 dez vezes",                 tier: "silver"  },
+  CAPTURE_KING:  { icon: "👑", Icon: Crown,         title: "Rei das Capturas",  description: "Captura 50 peças adversárias",               tier: "gold"    },
+  MILLIONAIRE:   { icon: "💰", Icon: Coins,         title: "Milionário",        description: "Acumula 1.000.000 Kz em prémios",            tier: "diamond" },
+  UNDEFEATED:    { icon: "🔥", Icon: Flame,         title: "Invencível",        description: "Vence 10 jogos seguidos",                    tier: "gold"    },
+  SOCIAL:        { icon: "💬", Icon: MessageSquare, title: "Social",            description: "Envia 100 mensagens no chat",                tier: "bronze"  },
+  STREAMER:      { icon: "📹", Icon: Video,         title: "Streamer",          description: "Transmite 1 partida ao vivo",                tier: "silver"  },
+};
+
+const FALLBACK: AchievementView[] = Object.entries(META).map(([code, m]) => ({
+  id: code,
+  icon: m.icon,
+  Icon: m.Icon,
+  title: m.title,
+  description: m.description,
+  current: 0,
+  target: code === "MILLIONAIRE" ? 1_000_000 : code === "HUNDRED_GAMES" ? 100 : code === "CAPTURE_KING" ? 50 : 1,
+  unlocked: false,
+  tier: m.tier,
+}));
 
 const TIER_META: Record<
-  Achievement["tier"],
+  "bronze" | "silver" | "gold" | "diamond",
   { label: string; color: string; bg: string; ring: string; bar: string }
 > = {
   bronze: { label: "Bronze", color: "text-amber-700", bg: "bg-amber-700/20", ring: "ring-amber-700/40", bar: "bg-amber-700" },
@@ -131,9 +79,56 @@ const TIER_META: Record<
 
 export default function AchievementsScreen() {
   const back = useNavStore((s) => s.back);
+  const [achievements, setAchievements] = useState<AchievementView[] | null>(null);
 
-  const unlocked = ACHIEVEMENTS.filter((a) => a.unlocked).length;
-  const totalPct = Math.round((unlocked / ACHIEVEMENTS.length) * 100);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api<{ achievements: ServerAchievement[] }>("/api/achievements");
+        if (cancelled) return;
+        const views: AchievementView[] = res.achievements.map((a) => {
+          const m = META[a.code] || {
+            icon: "🏅",
+            Icon: Trophy,
+            title: a.code,
+            description: "",
+            tier: "bronze" as const,
+          };
+          const tier = (a.tier || "BRONZE").toLowerCase() as "bronze" | "silver" | "gold" | "diamond";
+          return {
+            id: a.id,
+            icon: m.icon,
+            Icon: m.Icon,
+            title: m.title,
+            description: m.description,
+            current: a.progress,
+            target: a.target,
+            unlocked: a.unlocked,
+            tier,
+          };
+        });
+        setAchievements(views);
+      } catch (err) {
+        // Fallback to static mock list if API call fails
+        if (!cancelled) setAchievements(FALLBACK);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (!achievements) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-gold" />
+      </div>
+    );
+  }
+
+  const unlocked = achievements.filter((a) => a.unlocked).length;
+  const totalPct = Math.round((unlocked / achievements.length) * 100);
 
   return (
     <div className="min-h-screen px-4 py-4">
@@ -156,7 +151,7 @@ export default function AchievementsScreen() {
               Desbloqueadas
             </p>
             <p className="text-3xl font-extrabold text-gradient-gold">
-              {unlocked}/{ACHIEVEMENTS.length}
+              {unlocked}/{achievements.length}
             </p>
           </div>
           <div className="flex h-14 w-14 items-center justify-center rounded-full bg-gold/15">
@@ -178,21 +173,21 @@ export default function AchievementsScreen() {
 
       {/* Badges grid */}
       <div className="mt-4 grid grid-cols-2 gap-3">
-        {ACHIEVEMENTS.map((a, idx) => (
+        {achievements.map((a, idx) => (
           <BadgeCard key={a.id} achievement={a} delay={idx * 0.05} />
         ))}
       </div>
 
       <p className="mt-6 text-center text-[10px] text-muted-foreground">
-        Conquistas atualizadas em tempo real após cada partida.
+        Conquistas sincronizadas com o teu perfil.
       </p>
     </div>
   );
 }
 
-function BadgeCard({ achievement: a, delay }: { achievement: Achievement; delay: number }) {
+function BadgeCard({ achievement: a, delay }: { achievement: AchievementView; delay: number }) {
   const meta = TIER_META[a.tier];
-  const pct = Math.min(100, Math.round((a.current / a.target) * 100));
+  const pct = a.target > 0 ? Math.min(100, Math.round((a.current / a.target) * 100)) : 0;
   const DisplayIcon = a.Icon;
   const formatVal = (v: number, target: number) =>
     target >= 100000 ? formatKz(v).replace(" Kz", "") : String(v);

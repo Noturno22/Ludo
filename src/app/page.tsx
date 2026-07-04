@@ -43,8 +43,11 @@ import FriendsScreen from "@/screens/FriendsScreen";
 import HistoryScreen from "@/screens/HistoryScreen";
 import SettingsScreen from "@/screens/SettingsScreen";
 import AchievementsScreen from "@/screens/AchievementsScreen";
+import SpectatorScreen from "@/screens/SpectatorScreen";
+import ReplayScreen from "@/screens/ReplayScreen";
+import ReplayViewerScreen from "@/screens/ReplayViewerScreen";
 
-const NO_NAV_SCREENS: Screen[] = ["splash", "login", "game", "game-room", "chat", "live-viewer"];
+const NO_NAV_SCREENS: Screen[] = ["splash", "login", "game", "game-room", "chat", "live-viewer", "spectator", "replay-viewer"];
 
 export default function App() {
   const [bootstrapping, setBootstrapping] = useState(true);
@@ -84,6 +87,7 @@ export default function App() {
     return (
       <div className="mobile-frame">
         <SplashScreen
+          ready={!bootstrapping}
           onDone={() => {
             if (isAuthenticated || user) reset("home");
             else reset("login");
@@ -163,6 +167,12 @@ export default function App() {
         return <SettingsScreen />;
       case "achievements":
         return <AchievementsScreen />;
+      case "spectator":
+        return <SpectatorScreen />;
+      case "replay":
+        return <ReplayScreen />;
+      case "replay-viewer":
+        return <ReplayViewerScreen />;
       default:
         return <LoginScreen />;
     }

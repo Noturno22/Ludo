@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -11,94 +11,28 @@ import {
   Crown,
   Zap,
   CheckCircle2,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useNavStore, useToast } from "@/lib/stores";
 import { cn, formatKz } from "@/lib/utils";
+import { api } from "@/lib/api";
 
 type TournamentStatus = "UPCOMING" | "ACTIVE" | "FINISHED";
 
 interface Tournament {
   id: string;
   name: string;
+  description: string;
   prizePool: number;
   entryFee: number;
-  participants: number;
-  capacity: number;
-  startsAt: string;
+  maxPlayers: number;
   status: TournamentStatus;
-  region: string;
+  startsAt: string;
+  participants: number;
+  participantIds: string[];
 }
-
-const TOURNAMENTS: Tournament[] = [
-  {
-    id: "t1",
-    name: "Torneio Dourado",
-    prizePool: 500000,
-    entryFee: 5000,
-    participants: 47,
-    capacity: 64,
-    startsAt: "Hoje, 21:00",
-    status: "UPCOMING",
-    region: "Luanda",
-  },
-  {
-    id: "t2",
-    name: "Copa Luanda",
-    prizePool: 250000,
-    entryFee: 2500,
-    participants: 32,
-    capacity: 32,
-    startsAt: "Em curso",
-    status: "ACTIVE",
-    region: "Luanda",
-  },
-  {
-    id: "t3",
-    name: "Liga Nacional",
-    prizePool: 1000000,
-    entryFee: 10000,
-    participants: 18,
-    capacity: 64,
-    startsAt: "Sáb, 18:00",
-    status: "UPCOMING",
-    region: "Nacional",
-  },
-  {
-    id: "t4",
-    name: "Desafio Benguela",
-    prizePool: 150000,
-    entryFee: 1500,
-    participants: 64,
-    capacity: 64,
-    startsAt: "Terminado",
-    status: "FINISHED",
-    region: "Benguela",
-  },
-  {
-    id: "t5",
-    name: "Torneio Relâmpago",
-    prizePool: 80000,
-    entryFee: 800,
-    participants: 12,
-    capacity: 16,
-    startsAt: "Em 15min",
-    status: "UPCOMING",
-    region: "Nacional",
-  },
-  {
-    id: "t6",
-    name: "Copa dos Campeões",
-    prizePool: 750000,
-    entryFee: 7500,
-    participants: 24,
-    capacity: 32,
-    startsAt: "Dom, 20:00",
-    status: "UPCOMING",
-    region: "Nacional",
-  },
-];
 
 const STATUS_META: Record<
   TournamentStatus,
@@ -116,24 +50,84 @@ const FILTERS: { key: "ALL" | "UPCOMING" | "ACTIVE" | "FINISHED"; label: string 
   { key: "FINISHED", label: "Terminados" },
 ];
 
+function formatStartsAt(iso: string, status: TournamentStatus): string {
+  if (status === "ACTIVE") return "Em curso";
+  if (status === "FINISHED") return "Terminado";
+  const d = new Date(iso);
+  const now = new Date();
+  const diffMs = d.getTime() - now.getTime();
+  const diffMin = Math.round(diffMs / 60000);
+  if (diffMin < 60) return `Em ${diffMin}min`;
+  if (diffMin < 24 * 60) return `Hoje, ${d.toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}`;
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return d.toLocaleDateString("pt-AO", {
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+}
+
 export default function TournamentScreen() {
   const back = useNavStore((s) => s.back);
   const navigate = useNavStore((s) => s.navigate);
   const toast = useToast();
   const [filter, setFilter] = useState<"ALL" | TournamentStatus>("ALL");
+  const [tournaments, setTournaments] = useState<Tournament[] | null>(null);
   const [registered, setRegistered] = useState<Set<string>>(new Set());
+  const [registering, setRegistering] = useState<string | null>(null);
 
-  const list = filter === "ALL" ? TOURNAMENTS : TOURNAMENTS.filter((t) => t.status === filter);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api<{ tournaments: Tournament[] }>("/api/tournaments");
+        if (cancelled) return;
+        setTournaments(res.tournaments);
+      } catch {
+        if (!cancelled) setTournaments([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  function handleRegister(t: Tournament) {
+  const list = tournaments
+    ? filter === "ALL"
+      ? tournaments
+      : tournaments.filter((t) => t.status === filter)
+    : [];
+
+  async function handleRegister(t: Tournament) {
     if (t.status === "FINISHED") return;
     if (registered.has(t.id)) return;
-    setRegistered((s) => new Set(s).add(t.id));
-    toast.success(
-      "Inscrição confirmada!",
-      `${t.name} • Taxa ${formatKz(t.entryFee)} debitada.`,
+    setRegistering(t.id);
+    try {
+      await api("/api/tournaments", { method: "POST", body: { tournamentId: t.id } });
+      setRegistered((s) => new Set(s).add(t.id));
+      // Optimistically bump participant count
+      setTournaments((cur) =>
+        cur ? cur.map((x) => (x.id === t.id ? { ...x, participants: x.participants + 1 } : x)) : cur,
+      );
+      toast.success("Inscrição confirmada!", `${t.name} • Taxa ${formatKz(t.entryFee)} debitada.`);
+    } catch (err: any) {
+      toast.error("Erro", err.message);
+    } finally {
+      setRegistering(null);
+    }
+  }
+
+  if (!tournaments) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-gold" />
+      </div>
     );
   }
+
+  const totalPrize = tournaments.reduce((a, t) => a + t.prizePool, 0);
+  const totalParticipants = tournaments.reduce((a, t) => a + t.participants, 0);
 
   return (
     <div className="min-h-screen px-4 py-4">
@@ -157,10 +151,10 @@ export default function TournamentScreen() {
           Total em Prémios
         </p>
         <p className="text-3xl font-extrabold text-gradient-gold">
-          {formatKz(TOURNAMENTS.reduce((a, t) => a + t.prizePool, 0))}
+          {formatKz(totalPrize)}
         </p>
         <p className="mt-1 text-xs text-muted-foreground">
-          {TOURNAMENTS.length} torneios ativos esta semana • {TOURNAMENTS.reduce((a, t) => a + t.participants, 0)} jogadores inscritos
+          {tournaments.length} torneios ativos esta semana • {totalParticipants} jogadores inscritos
         </p>
       </motion.div>
 
@@ -195,6 +189,7 @@ export default function TournamentScreen() {
               key={t.id}
               tournament={t}
               registered={registered.has(t.id)}
+              registering={registering === t.id}
               onRegister={() => handleRegister(t)}
               onViewBracket={() => navigate("tournament", {})}
               delay={idx * 0.04}
@@ -222,19 +217,21 @@ export default function TournamentScreen() {
 function TournamentCard({
   tournament: t,
   registered,
+  registering,
   onRegister,
   onViewBracket,
   delay,
 }: {
   tournament: Tournament;
   registered: boolean;
+  registering: boolean;
   onRegister: () => void;
   onViewBracket: () => void;
   delay: number;
 }) {
   const meta = STATUS_META[t.status];
-  const fillPct = Math.round((t.participants / t.capacity) * 100);
-  const isFull = t.participants >= t.capacity;
+  const fillPct = Math.round((t.participants / t.maxPlayers) * 100);
+  const isFull = t.participants >= t.maxPlayers;
 
   return (
     <motion.div
@@ -250,7 +247,7 @@ function TournamentCard({
           </div>
           <div>
             <p className="text-sm font-bold text-foreground">{t.name}</p>
-            <p className="text-[11px] text-muted-foreground">{t.region}</p>
+            <p className="text-[11px] text-muted-foreground">Nacional</p>
           </div>
         </div>
         <Badge className={cn("border-transparent text-[10px] font-bold", meta.bg, meta.color)}>
@@ -281,7 +278,7 @@ function TournamentCard({
             <Users className="h-3 w-3" /> Participantes
           </p>
           <p className="text-sm font-bold text-foreground">
-            {t.participants}/{t.capacity}
+            {t.participants}/{t.maxPlayers}
           </p>
           <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/5">
             <div
@@ -294,7 +291,7 @@ function TournamentCard({
           <p className="flex items-center gap-1 text-[10px] uppercase text-muted-foreground">
             <Clock className="h-3 w-3" /> Início
           </p>
-          <p className="text-sm font-bold text-foreground">{t.startsAt}</p>
+          <p className="text-sm font-bold text-foreground">{formatStartsAt(t.startsAt, t.status)}</p>
           <p className="mt-1 text-[10px] text-muted-foreground">
             {t.status === "ACTIVE" ? "A decorrer agora" : isFull ? "Lotado" : "Inscrições abertas"}
           </p>
@@ -304,7 +301,7 @@ function TournamentCard({
       <div className="mt-3 flex gap-2">
         <Button
           onClick={onRegister}
-          disabled={t.status === "FINISHED" || registered || isFull}
+          disabled={t.status === "FINISHED" || registered || isFull || registering}
           className={cn(
             "flex-1",
             registered
@@ -312,7 +309,9 @@ function TournamentCard({
               : "glow-gold bg-gradient-to-r from-gold to-amber-500 text-black hover:bg-amber-400",
           )}
         >
-          {registered ? (
+          {registering ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : registered ? (
             <>
               <CheckCircle2 className="h-4 w-4" /> Inscrito
             </>

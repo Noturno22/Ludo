@@ -35,7 +35,10 @@ export type Screen =
   | "friends"
   | "history"
   | "settings"
-  | "achievements";
+  | "achievements"
+  | "spectator"
+  | "replay"
+  | "replay-viewer";
 
 export interface NavParams {
   roomId?: string;

@@ -2,12 +2,13 @@
  * Sound Effects — Web Audio API
  * --------------------------------
  * Lightweight, no external assets. All effects synthesized with oscillators.
- * Honors the `nti-sound-enabled` localStorage flag (set by SettingsScreen /
- * ProfileScreen toggle). Safe to call from server components — the AudioContext
- * is created lazily on the client.
+ * Honors the shared `nti-settings` Zustand store (so toggles made in
+ * SettingsScreen / ProfileScreen are reflected immediately everywhere).
+ * Safe to call from server components — the AudioContext is created lazily
+ * on the client.
  */
 
-const SOUND_KEY = "nti-sound-enabled";
+import { isSoundEnabledNow } from "@/lib/settings-store";
 
 let _ctx: AudioContext | null = null;
 
@@ -36,8 +37,7 @@ function getCtx(): AudioContext | null {
 export function isSoundEnabled(): boolean {
   if (typeof window === "undefined") return false;
   try {
-    const v = localStorage.getItem(SOUND_KEY);
-    return v === null ? true : v === "true";
+    return isSoundEnabledNow();
   } catch {
     return true;
   }

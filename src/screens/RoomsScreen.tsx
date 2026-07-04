@@ -11,6 +11,7 @@ import {
   ArrowLeft,
   Loader2,
   LogIn,
+  Eye,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,10 +44,13 @@ export default function RoomsScreen() {
   async function fetchRooms() {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ status: "WAITING" });
+      // Fetch BOTH waiting and playing rooms so users can spectate live games.
+      const params = new URLSearchParams({ status: "ALL" });
       if (tab !== "ALL") params.set("type", tab);
       const res = await api<{ rooms: GameRoomInfo[] }>(`/api/rooms/list?${params.toString()}`);
-      setRooms(res.rooms);
+      // Only show rooms that are still joinable or currently in progress.
+      const filtered = res.rooms.filter((r) => r.status === "WAITING" || r.status === "PLAYING");
+      setRooms(filtered);
     } catch (err: any) {
       toast.error("Erro", err.message);
     } finally {
@@ -265,6 +269,17 @@ function RoomCard({
           "Entrar"
         )}
       </Button>
+
+      {/* Spectator entry — visible only for rooms currently playing */}
+      {room.status === "PLAYING" && (
+        <Button
+          onClick={() => navigate("spectator", { roomId: room.id })}
+          variant="outline"
+          className="mt-2 w-full border-purple/40 text-purple-foreground hover:bg-purple/10"
+        >
+          <Eye className="h-4 w-4" /> Modo Espectador
+        </Button>
+      )}
     </motion.div>
   );
 }

@@ -24,6 +24,19 @@ interface NearbyPlayer {
   distanceKm: number;
 }
 
+/** Major Angolan provinces with their approximate position on the stylized
+ *  map (percentages of the viewBox) and the cities we surface. */
+const PROVINCES: Array<{ name: string; x: number; y: number }> = [
+  { name: "Cabinda",   x: 18, y: 8 },
+  { name: "Luanda",    x: 32, y: 28 },
+  { name: "Benguela",  x: 28, y: 70 },
+  { name: "Huambo",    x: 50, y: 60 },
+  { name: "Lubango",   x: 42, y: 86 },
+  { name: "Malanje",   x: 52, y: 36 },
+  { name: "Sumbe",     x: 30, y: 48 },
+  { name: "Lobito",    x: 24, y: 64 },
+];
+
 export default function LocationScreen() {
   const back = useNavStore((s) => s.back);
   const navigate = useNavStore((s) => s.navigate);
@@ -31,6 +44,7 @@ export default function LocationScreen() {
   const [players, setPlayers] = useState<NearbyPlayer[]>([]);
   const [loading, setLoading] = useState(true);
   const [myCity, setMyCity] = useState("");
+  const [hovered, setHovered] = useState<NearbyPlayer | null>(null);
 
   useEffect(() => {
     api<{ players: NearbyPlayer[]; myCity: string }>("/api/players/nearby")
@@ -45,6 +59,16 @@ export default function LocationScreen() {
   function challenge(p: NearbyPlayer) {
     toast.info("Desafio enviado", `Desafiaste ${p.username} para uma partida.`);
     navigate("create-room");
+  }
+
+  // Province player counts
+  const provinceCounts = new Map<string, number>();
+  for (const p of players) {
+    const match = PROVINCES.find(
+      (pr) => p.city.toLowerCase().includes(pr.name.toLowerCase()) || pr.name.toLowerCase().includes(p.city.toLowerCase()),
+    );
+    const key = match?.name || p.city;
+    provinceCounts.set(key, (provinceCounts.get(key) || 0) + 1);
   }
 
   return (
@@ -64,17 +88,45 @@ export default function LocationScreen() {
         style={{ aspectRatio: "3 / 4" }}
       >
         <AngolaMap />
-        {/* Player pins */}
+
+        {/* Province labels */}
+        {PROVINCES.map((pr) => {
+          const count = provinceCounts.get(pr.name) || 0;
+          return (
+            <div
+              key={pr.name}
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+              style={{ left: `${pr.x}%`, top: `${pr.y}%` }}
+            >
+              <span className="rounded-full bg-black/50 px-1.5 py-0.5 text-[8px] font-bold text-white/80 backdrop-blur-sm">
+                {pr.name}
+                {count > 0 && <span className="ml-1 text-gold">{count}</span>}
+              </span>
+            </div>
+          );
+        })}
+
+        {/* Player pins with hover tooltips and pulsing animation */}
         {players.map((p, idx) => (
           <motion.div
             key={p.id}
             initial={{ opacity: 0, scale: 0 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ delay: idx * 0.05 }}
-            className="absolute -translate-x-1/2 -translate-y-1/2"
+            onMouseEnter={() => setHovered(p)}
+            onMouseLeave={() => setHovered(null)}
+            onClick={() => setHovered(hovered?.id === p.id ? null : p)}
+            className="absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer"
             style={{ left: `${p.coords.x}%`, top: `${p.coords.y}%` }}
           >
             <div className="relative">
+              {p.isOnline && (
+                <motion.span
+                  animate={{ scale: [1, 2.2, 1], opacity: [0.6, 0, 0.6] }}
+                  transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
+                  className="absolute inset-0 rounded-full bg-emerald/40"
+                />
+              )}
               <Avatar className="h-8 w-8 border-2 border-gold/60 bg-purple text-xs">
                 <AvatarFallback>{p.avatar}</AvatarFallback>
               </Avatar>
@@ -84,19 +136,43 @@ export default function LocationScreen() {
                 }`}
               />
             </div>
+
+            {/* Hover tooltip */}
+            {hovered?.id === p.id && (
+              <motion.div
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="glass absolute left-1/2 top-full z-20 mt-1 w-40 -translate-x-1/2 rounded-xl p-2 shadow-2xl"
+              >
+                <p className="truncate text-xs font-bold text-foreground">{p.username}</p>
+                <p className="text-[10px] text-muted-foreground">{p.city} · {p.distanceKm}km</p>
+                <p className="mt-0.5 text-[10px] text-gold">🏆 {p.totalWins} vitórias</p>
+              </motion.div>
+            )}
           </motion.div>
         ))}
 
-        {/* My location */}
+        {/* My location — pulsing gold */}
         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
           <div className="relative">
-            <div className="absolute inset-0 animate-ping rounded-full bg-gold/30" />
+            <motion.div
+              animate={{ scale: [1, 2.5, 1], opacity: [0.7, 0, 0.7] }}
+              transition={{ duration: 1.6, repeat: Infinity, ease: "easeInOut" }}
+              className="absolute inset-0 rounded-full bg-gold/40"
+            />
             <div className="h-4 w-4 rounded-full border-2 border-white bg-gold" />
           </div>
+          <p className="absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap rounded-full bg-gold/90 px-1.5 py-0.5 text-[8px] font-bold text-black">
+            TU
+          </p>
         </div>
 
         <Badge className="absolute bottom-2 left-2 bg-black/60 text-white">
           <MapPin className="h-3 w-3" /> {myCity || "Angola"}
+        </Badge>
+        <Badge className="absolute bottom-2 right-2 bg-emerald/20 text-emerald">
+          <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-emerald" />
+          {players.filter((p) => p.isOnline).length} online
         </Badge>
       </motion.div>
 
@@ -155,7 +231,7 @@ export default function LocationScreen() {
   );
 }
 
-/** Simple stylized SVG of Angola's silhouette. */
+/** Stylized SVG of Angola's silhouette with province dots. */
 function AngolaMap() {
   return (
     <svg
@@ -163,9 +239,15 @@ function AngolaMap() {
       className="absolute inset-0 h-full w-full opacity-30"
       preserveAspectRatio="xMidYMid meet"
     >
+      <defs>
+        <linearGradient id="angolaFill" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="rgba(255, 215, 0, 0.18)" />
+          <stop offset="100%" stopColor="rgba(168, 85, 247, 0.18)" />
+        </linearGradient>
+      </defs>
       <path
         d="M 20 10 L 60 8 L 70 25 L 80 30 L 78 50 L 90 70 L 80 95 L 60 110 L 35 115 L 18 100 L 12 70 L 5 50 L 12 25 Z"
-        fill="rgba(255, 215, 0, 0.15)"
+        fill="url(#angolaFill)"
         stroke="rgba(255, 215, 0, 0.4)"
         strokeWidth="0.5"
       />
@@ -175,6 +257,12 @@ function AngolaMap() {
         fill="none"
         stroke="rgba(106, 13, 173, 0.4)"
         strokeWidth="0.6"
+      />
+      <path
+        d="M 60 15 Q 70 40 65 75"
+        fill="none"
+        stroke="rgba(106, 13, 173, 0.3)"
+        strokeWidth="0.4"
       />
     </svg>
   );

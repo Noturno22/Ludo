@@ -29,17 +29,94 @@ model User {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  wallet        Wallet?
-  bets          Bet[]
-  transactions  Transaction[]
-  gameProfiles  GameProfile[]
-  roomsCreated  GameRoom[]     @relation("RoomCreator")
-  roomsJoined   RoomPlayer[]
-  chatMessages  ChatMessage[]
-  liveStreams   LiveStream[]   @relation("StreamCreator")
-  streamViewers StreamViewer[]
-  notifications Notification[]
-  auditLogs     AuditLog[]
+  wallet         Wallet?
+  bets           Bet[]
+  transactions   Transaction[]
+  gameProfiles   GameProfile[]
+  roomsCreated   GameRoom[]     @relation("RoomCreator")
+  roomsJoined    RoomPlayer[]
+  chatMessages   ChatMessage[]
+  liveStreams    LiveStream[]   @relation("StreamCreator")
+  streamViewers  StreamViewer[]
+  notifications  Notification[]
+  auditLogs      AuditLog[]
+  achievements   Achievement[]
+  gameHistory    GameHistory[]
+  friendsRequested Friendship[] @relation("FriendshipRequester")
+  friendsReceived  Friendship[] @relation("FriendshipAddressee")
+}
+
+model Achievement {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  code        String   // FIRST_WIN, HUNDRED_GAMES, DICE_MASTER, CAPTURE_KING, MILLIONAIRE, UNDEFEATED, SOCIAL, STREAMER
+  tier        String   @default("BRONZE") // BRONZE, SILVER, GOLD, DIAMOND
+  progress    Int      @default(0)
+  target      Int
+  unlocked    Boolean  @default(false)
+  unlockedAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, code])
+  @@index([userId, unlocked])
+}
+
+model GameHistory {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roomId      String?
+  roomName    String
+  opponent    String   // comma-separated usernames
+  result      String   // WIN | LOSS
+  amount      Float    // +won or -lost
+  durationSec Int      @default(0)
+  playedAt    DateTime @default(now())
+
+  @@index([userId, playedAt])
+}
+
+model Friendship {
+  id        String    @id @default(cuid())
+  requesterId String
+  requester   User    @relation("FriendshipRequester", fields: [requesterId], references: [id])
+  addresseeId String
+  addressee   User    @relation("FriendshipAddressee", fields: [addresseeId], references: [id])
+  status      String  @default("PENDING") // PENDING | ACCEPTED | REJECTED
+  createdAt   DateTime @default(now())
+  acceptedAt  DateTime?
+  @@unique([requesterId, addresseeId])
+  @@index([addresseeId, status])
+}
+
+model Tournament {
+  id          String   @id @default(cuid())
+  name        String
+  description String   @default("")
+  prizePool   Float
+  entryFee    Float    @default(0)
+  maxPlayers  Int      @default(64)
+  status      String   @default("UPCOMING") // UPCOMING | ACTIVE | FINISHED
+  startsAt    DateTime
+  createdAt   DateTime @default(now())
+  participants String  @default("") // comma-separated userIds
+  @@index([status, startsAt])
+}
+
+model GameReplay {
+  id        String   @id @default(cuid())
+  roomId    String
+  roomName  String
+  winnerId  String?
+  winnerName String?
+  prizePool Float
+  moves     String   // JSON string of moves array
+  durationSec Int
+  playedAt  DateTime @default(now())
+
+  @@index([winnerId])
 }
 
 model Wallet {

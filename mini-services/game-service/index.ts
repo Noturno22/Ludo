@@ -35,6 +35,10 @@ interface GameRoom {
   createdAt: number
   chatMessages: ChatMsg[]
   prizePool: number
+  /** Last 20 dice/move events for replay purposes. */
+  moveHistory: MoveRecord[]
+  /** Set of socketIds currently spectating (not playing). */
+  spectators: Set<string>
 }
 
 interface ChatMsg {
@@ -45,6 +49,27 @@ interface ChatMsg {
   content: string
   type: 'USER' | 'SYSTEM' | 'EMOTE'
   timestamp: number
+}
+
+interface MoveRecord {
+  /** ISO timestamp of the move */
+  t: number
+  /** socketId of the player who moved */
+  socketId: string
+  /** userId of the player who moved */
+  userId: string
+  /** username of the player who moved */
+  username: string
+  /** color of the moving player */
+  color: string
+  /** dice value rolled in this turn */
+  dice: number
+  /** token id that was moved (-1 if no move was made / pass) */
+  tokenId: number
+  /** progress of the token after the move (-1 = base, 56 = finished) */
+  progress: number
+  /** was an opponent token captured on this move? */
+  captured: boolean
 }
 
 interface LiveViewer {
@@ -90,6 +115,8 @@ const streams = new Map<string, LiveStream>()
 const socketToRoom = new Map<string, string>()
 const socketToStream = new Map<string, string>()
 const socketToUser = new Map<string, { userId: string; username: string; avatar: string }>()
+/** Sockets that joined a room as spectators (not players). socketId → roomId */
+const socketToSpectatedRoom = new Map<string, string>()
 
 const COLORS = ['red', 'green', 'yellow', 'blue'] as const
 const genId = () => Math.random().toString(36).slice(2, 11)
@@ -222,6 +249,9 @@ function checkWinner(room: GameRoom): boolean {
         username: p.username,
         avatar: p.avatar,
         prizePool: room.prizePool,
+        roomName: room.name,
+        // Include the move history so clients can save a replay
+        moves: room.moveHistory,
       })
       broadcastRoomState(room)
       return true
@@ -286,12 +316,23 @@ function executeMove(
   // Emite animação do movimento
   io.to(`room:${room.id}`).emit('game:move-update', {
     socketId: player.socketId,
+    userId: player.userId,
+    username: player.username,
+    color: player.color,
     tokenId,
     progress: token.progress,
     tokens: player.tokens,
     captured,
     finished,
   })
+
+  // Update the most recent MoveRecord with the actual tokenId/progress
+  const last = room.moveHistory[room.moveHistory.length - 1]
+  if (last && last.socketId === player.socketId && last.tokenId === -1) {
+    last.tokenId = tokenId
+    last.progress = token.progress
+    last.captured = captured
+  }
 
   if (finished) {
     io.to(`room:${room.id}`).emit('chat:message', sysMsg(
@@ -334,6 +375,8 @@ io.on('connection', (socket: Socket) => {
         createdAt: Date.now(),
         chatMessages: [],
         prizePool: 0,
+        moveHistory: [],
+        spectators: new Set(),
       }
       rooms.set(data.roomId, room)
     }
@@ -462,6 +505,53 @@ io.on('connection', (socket: Socket) => {
     io.to(`room:${roomId}`).emit('chat:message', msg)
   })
 
+  // ---------- ROOM: SPECTATE ----------
+  // A spectator joins the room socket-room and receives the current state
+  // but is NOT added to the players map. They can chat but cannot move.
+  socket.on('room:spectate', (data: { roomId: string; userId: string; username: string; avatar: string }) => {
+    const room = rooms.get(data.roomId)
+    if (!room) {
+      socket.emit('room:error', { message: 'Sala não encontrada' })
+      return
+    }
+    socket.join(`room:${data.roomId}`)
+    socketToSpectatedRoom.set(socket.id, data.roomId)
+    socketToUser.set(socket.id, { userId: data.userId, username: data.username, avatar: data.avatar })
+    room.spectators.add(socket.id)
+    // Send current room state to the new spectator
+    socket.emit('room:state', serializeRoom(room))
+    // Broadcast a system message
+    const msg = sysMsg(`👁️ ${data.username} está a assistir.`)
+    room.chatMessages.push(msg)
+    io.to(`room:${data.roomId}`).emit('chat:message', msg)
+  })
+
+  // ---------- GAME: REACTION (emote overlay) ----------
+  socket.on('game:reaction', (data: { emoji: string }) => {
+    const roomId = socketToRoom.get(socket.id) || socketToSpectatedRoom.get(socket.id)
+    if (!roomId) return
+    const user = socketToUser.get(socket.id)
+    if (!user) return
+    io.to(`room:${roomId}`).emit('game:reaction', {
+      emoji: String(data.emoji || '').slice(0, 8),
+      userId: user.userId,
+      username: user.username,
+    })
+  })
+
+  // ---------- GLOBAL: ONLINE PLAYERS ----------
+  socket.on('global:online-players', () => {
+    const list = Array.from(socketToUser.values()).slice(0, 50).map((u) => ({
+      userId: u.userId,
+      username: u.username,
+      avatar: u.avatar,
+    }))
+    socket.emit('global:online-players', {
+      onlineCount: socketToUser.size,
+      players: list,
+    })
+  })
+
   // ---------- GAME: ROLL DICE ----------
   socket.on('game:roll', () => {
     const roomId = socketToRoom.get(socket.id)
@@ -486,6 +576,21 @@ io.on('connection', (socket: Socket) => {
 
     // Calcula peças movimentáveis
     room.movableTokenIds = getMovableTokens(player.tokens, value)
+
+    // Log dice roll for replay (we'll fill in tokenId when the move executes)
+    const moveRec: MoveRecord = {
+      t: Date.now(),
+      socketId: socket.id,
+      userId: player.userId,
+      username: player.username,
+      color: player.color,
+      dice: value,
+      tokenId: -1,
+      progress: -2, // marker: dice rolled, no move yet
+      captured: false,
+    }
+    room.moveHistory.push(moveRec)
+    if (room.moveHistory.length > 20) room.moveHistory = room.moveHistory.slice(-20)
 
     // Regra dos 3 seis seguidos
     if (value === 6) {
@@ -719,8 +824,15 @@ io.on('connection', (socket: Socket) => {
         io.to(`stream:${streamId}`).emit('stream:viewer-count', { count: stream.viewers.size })
       }
     }
+    // Cleanup spectator entry
+    const spectatedId = socketToSpectatedRoom.get(socket.id)
+    if (spectatedId) {
+      const r = rooms.get(spectatedId)
+      if (r) r.spectators.delete(socket.id)
+    }
     socketToRoom.delete(socket.id)
     socketToStream.delete(socket.id)
+    socketToSpectatedRoom.delete(socket.id)
     socketToUser.delete(socket.id)
     console.log(`[socket] disconnected: ${socket.id}`)
   })
@@ -729,6 +841,30 @@ io.on('connection', (socket: Socket) => {
     console.error(`[socket] error ${socket.id}:`, err)
   })
 })
+
+// ============================================================
+// Global stats broadcast — every 10s, send the current online
+// count, active rooms count, and total players to every socket.
+// ============================================================
+function computeGlobalStats() {
+  let totalPlayers = 0
+  let activeRooms = 0
+  for (const r of rooms.values()) {
+    if (r.status === 'PLAYING' || r.status === 'COUNTDOWN' || r.status === 'WAITING') {
+      activeRooms += 1
+      totalPlayers += r.players.size
+    }
+  }
+  return {
+    onlineCount: socketToUser.size,
+    activeRooms,
+    totalPlayers,
+  }
+}
+setInterval(() => {
+  const stats = computeGlobalStats()
+  io.emit('global:stats', stats)
+}, 10_000)
 
 const PORT = 3003
 httpServer.listen(PORT, () => {

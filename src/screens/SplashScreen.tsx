@@ -4,7 +4,11 @@ import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 
 interface Props {
+  /** Called when the splash screen should dismiss. We auto-dismiss as soon as
+   *  `ready` is true AND the minimum display time has elapsed. */
   onDone: () => void;
+  /** Signals that the app's bootstrap (auth check, etc.) is complete. */
+  ready?: boolean;
 }
 
 const FLOAT_DICE = [
@@ -16,23 +20,29 @@ const FLOAT_DICE = [
   { emoji: "🎲", x: 92, y: 45, dur: 5.8, delay: 0.5 },
 ];
 
-export default function SplashScreen({ onDone }: Props) {
+const MIN_DISPLAY_MS = 1200;
+
+export default function SplashScreen({ onDone, ready }: Props) {
   const [progress, setProgress] = useState(0);
+  const [done, setDone] = useState(false);
 
   useEffect(() => {
     const start = Date.now();
-    const duration = 2000;
     const id = setInterval(() => {
       const elapsed = Date.now() - start;
-      const pct = Math.min(100, (elapsed / duration) * 100);
-      setProgress(pct);
-      if (pct >= 100) {
+      // Animate the progress bar to 90% over MIN_DISPLAY_MS, then hold
+      // until `ready` flips true. When ready, jump to 100% and dismiss.
+      const basePct = Math.min(90, (elapsed / MIN_DISPLAY_MS) * 90);
+      const targetPct = ready ? 100 : basePct;
+      setProgress(targetPct);
+      if (ready && targetPct >= 100 && !done) {
+        setDone(true);
         clearInterval(id);
         setTimeout(onDone, 250);
       }
     }, 30);
     return () => clearInterval(id);
-  }, [onDone]);
+  }, [ready, done, onDone]);
 
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#2a0a4a] via-[#1a0828] to-[#0c0414] px-6">
@@ -103,3 +113,4 @@ export default function SplashScreen({ onDone }: Props) {
     </div>
   );
 }
+

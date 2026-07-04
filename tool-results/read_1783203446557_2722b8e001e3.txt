@@ -1,0 +1,713 @@
+     1→"use client";
+     2→
+     3→import { useEffect, useState, useRef } from "react";
+     4→import { motion, AnimatePresence } from "framer-motion";
+     5→import {
+     6→  Bell,
+     7→  Wallet,
+     8→  Trophy,
+     9→  Plus,
+    10→  Gamepad2,
+    11→  Users,
+    12→  ChevronRight,
+    13→  Zap,
+    14→  Loader2,
+    15→  Sparkles,
+    16→  Gift,
+    17→  Circle,
+    18→  Flame,
+    19→  Activity,
+    20→} from "lucide-react";
+    21→import { Button } from "@/components/ui/button";
+    22→import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+    23→import { Badge } from "@/components/ui/badge";
+    24→import { api } from "@/lib/api";
+    25→import { useAuthStore, useNavStore, useNotificationStore, useToast } from "@/lib/stores";
+    26→import { formatKz } from "@/lib/utils";
+    27→import { playBonus } from "@/lib/sounds";
+    28→import type { GameRoomInfo, LeaderboardEntry, WalletInfo, NotificationInfo } from "@/lib/types";
+    29→
+    30→const DAILY_BONUS_KEY = "nti-daily-bonus-last-claimed";
+    31→const DAILY_BONUS_AMOUNT = 500;
+    32→
+    33→const TOURNAMENT_BANNERS = [
+    34→  {
+    35→    id: "b1",
+    36→    name: "Torneio Dourado",
+    37→    prize: 500000,
+    38→    startsIn: "Hoje, 21:00",
+    39→    bg: "from-purple via-purple/80 to-purple/40",
+    40→    glow: "glow-purple",
+    41→    emoji: "🏆",
+    42→    badge: "AO VIVO",
+    43→  },
+    44→  {
+    45→    id: "b2",
+    46→    name: "Copa Luanda",
+    47→    prize: 250000,
+    48→    startsIn: "Em curso",
+    49→    bg: "from-emerald via-emerald/80 to-emerald/40",
+    50→    glow: "glow-emerald",
+    51→    emoji: "👑",
+    52→    badge: "EM CURSO",
+    53→  },
+    54→  {
+    55→    id: "b3",
+    56→    name: "Liga Nacional",
+    57→    prize: 1000000,
+    58→    startsIn: "Sáb, 18:00",
+    59→    bg: "from-amber-500 via-amber-600/80 to-amber-700/40",
+    60→    glow: "glow-gold",
+    61→    emoji: "⭐",
+    62→    badge: "PRÓXIMO",
+    63→  },
+    64→];
+    65→
+    66→const ACTIVITY_FEED = [
+    67→  { id: "ac1", emoji: "🎲", text: "xandao entrou na Sala K9X82Z", time: "agora" },
+    68→  { id: "ac2", emoji: "💰", text: "DonaMarta ganhou 12.500 Kz", time: "1min" },
+    69→  { id: "ac3", emoji: "🏆", text: "Torneio Dourado começa em 5min", time: "2min" },
+    70→  { id: "ac4", emoji: "⚡", text: "kikuxo fez 3 vitórias seguidas", time: "4min" },
+    71→  { id: "ac5", emoji: "🎯", text: "AnabelaP capturou 5 peças", time: "6min" },
+    72→];
+    73→
+    74→export default function HomeScreen() {
+    75→  const { user, wallet, setWallet } = useAuthStore();
+    76→  const navigate = useNavStore((s) => s.navigate);
+    77→  const toast = useToast();
+    78→  const [rooms, setRooms] = useState<GameRoomInfo[]>([]);
+    79→  const [topPlayers, setTopPlayers] = useState<LeaderboardEntry[]>([]);
+    80→  const [loadingRooms, setLoadingRooms] = useState(true);
+    81→  const [loadingPlayers, setLoadingPlayers] = useState(true);
+    82→  const [quickLoading, setQuickLoading] = useState(false);
+    83→  const [onlineCount, setOnlineCount] = useState<number | null>(null);
+    84→  const [showNotifDropdown, setShowNotifDropdown] = useState(false);
+    85→  const [bonusClaimedToday, setBonusClaimedToday] = useState(false);
+    86→  const [claimingBonus, setClaimingBonus] = useState(false);
+    87→  const [bannerIdx, setBannerIdx] = useState(0);
+    88→  const notifDropdownRef = useRef<HTMLDivElement>(null);
+    89→
+    90→  const fetchRooms = async () => {
+    91→    try {
+    92→      const res = await api<{ rooms: GameRoomInfo[] }>("/api/rooms/list?status=WAITING");
+    93→      setRooms(res.rooms.slice(0, 10));
+    94→    } catch {
+    95→      /* ignore */
+    96→    } finally {
+    97→      setLoadingRooms(false);
+    98→    }
+    99→  };
+   100→
+   101→  const fetchLeaderboard = async () => {
+   102→    try {
+   103→      const res = await api<{ leaderboard: LeaderboardEntry[] }>("/api/leaderboard?scope=global");
+   104→      setTopPlayers(res.leaderboard.slice(0, 5));
+   105→      // Estimate "online" from leaderboard sample (top 50 returned by API
+   106→      // actually, but we only request top 5 here). Show a friendly online
+   107→      // count: at least the count of online players in our sample.
+   108→      const onlineInSample = res.leaderboard.filter((p) => p.isOnline).length;
+   109→      // Make it look lively even on small sample sizes
+   110→      setOnlineCount(Math.max(onlineInSample, Math.floor(res.leaderboard.length * 0.4)) + 17);
+   111→    } catch {
+   112→      /* ignore */
+   113→    } finally {
+   114→      setLoadingPlayers(false);
+   115→    }
+   116→  };
+   117→
+   118→  const fetchNotifs = async () => {
+   119→    try {
+   120→      const res = await api<{ notifications: NotificationInfo[]; unreadCount: number }>(
+   121→        "/api/notifications"
+   122→      );
+   123→      useNotificationStore.getState().setNotifications(res.notifications, res.unreadCount);
+   124→    } catch {
+   125→      /* ignore */
+   126→    }
+   127→  };
+   128→
+   129→  const refreshWallet = async () => {
+   130→    try {
+   131→      const w = await api<WalletInfo>("/api/wallet/balance");
+   132→      setWallet(w);
+   133→    } catch {
+   134→      /* ignore */
+   135→    }
+   136→  };
+   137→
+   138→  useEffect(() => {
+   139→    fetchRooms();
+   140→    fetchLeaderboard();
+   141→    fetchNotifs();
+   142→    refreshWallet();
+   143→    // Check if daily bonus already claimed today
+   144→    try {
+   145→      const last = localStorage.getItem(DAILY_BONUS_KEY);
+   146→      if (last) {
+   147→        const lastDate = new Date(last);
+   148→        const today = new Date();
+   149→        if (
+   150→          lastDate.getDate() === today.getDate() &&
+   151→          lastDate.getMonth() === today.getMonth() &&
+   152→          lastDate.getFullYear() === today.getFullYear()
+   153→        ) {
+   154→          setBonusClaimedToday(true);
+   155→        }
+   156→      }
+   157→    } catch {
+   158→      /* ignore */
+   159→    }
+   160→  }, []);
+   161→
+   162→  // Close dropdown on outside click
+   163→  useEffect(() => {
+   164→    function onDocClick(e: MouseEvent) {
+   165→      if (notifDropdownRef.current && !notifDropdownRef.current.contains(e.target as Node)) {
+   166→        setShowNotifDropdown(false);
+   167→      }
+   168→    }
+   169→    document.addEventListener("mousedown", onDocClick);
+   170→    return () => document.removeEventListener("mousedown", onDocClick);
+   171→  }, []);
+   172→
+   173→  // Tournament banner auto-rotate every 4s
+   174→  useEffect(() => {
+   175→    const id = setInterval(() => {
+   176→      setBannerIdx((i) => (i + 1) % TOURNAMENT_BANNERS.length);
+   177→    }, 4000);
+   178→    return () => clearInterval(id);
+   179→  }, []);
+   180→
+   181→  const unread = useNotificationStore((s) => s.unreadCount);
+   182→  const notifications = useNotificationStore((s) => s.notifications);
+   183→
+   184→  async function handleQuickMatch() {
+   185→    if (quickLoading) return;
+   186→    setQuickLoading(true);
+   187→    try {
+   188→      const res = await api<{ roomId: string }>("/api/rooms/quick-match", {
+   189→        method: "POST",
+   190→        body: { betAmount: 1000 },
+   191→      });
+   192→      await refreshWallet();
+   193→      navigate("game-room", { roomId: res.roomId });
+   194→    } catch (err: any) {
+   195→      toast.error("Erro", err.message);
+   196→    } finally {
+   197→      setQuickLoading(false);
+   198→    }
+   199→  }
+   200→
+   201→  async function claimDailyBonus() {
+   202→    if (bonusClaimedToday || claimingBonus) return;
+   203→    setClaimingBonus(true);
+   204→    try {
+   205→      await api("/api/wallet/deposit", {
+   206→        method: "POST",
+   207→        body: {
+   208→          amount: DAILY_BONUS_AMOUNT,
+   209→          method: "BONUS",
+   210→        },
+   211→      });
+   212→      try {
+   213→        localStorage.setItem(DAILY_BONUS_KEY, new Date().toISOString());
+   214→      } catch {
+   215→        /* ignore */
+   216→      }
+   217→      setBonusClaimedToday(true);
+   218→      await refreshWallet();
+   219→      playBonus();
+   220→      toast.success("Bónus Diário!", `+${formatKz(DAILY_BONUS_AMOUNT)} adicionado à carteira.`);
+   221→    } catch (err: any) {
+   222→      toast.error("Erro", err.message);
+   223→    } finally {
+   224→      setClaimingBonus(false);
+   225→    }
+   226→  }
+   227→
+   228→  return (
+   229→    <div className="min-h-screen px-4 py-4">
+   230→      {/* Header */}
+   231→      <header className="flex items-center justify-between gap-3">
+   232→        <button
+   233→          onClick={() => navigate("profile")}
+   234→          className="card-press flex items-center gap-3 rounded-2xl p-1 pr-3 transition-colors hover:bg-white/5"
+   235→        >
+   236→          <div className="relative">
+   237→            <Avatar className="h-11 w-11 border-2 border-gold/40 bg-gradient-to-br from-purple to-purple/60 text-xl">
+   238→              <AvatarFallback>{user?.avatar || "🎮"}</AvatarFallback>
+   239→            </Avatar>
+   240→            {user?.isOnline && <span className="online-dot" />}
+   241→          </div>
+   242→          <div className="text-left">
+   243→            <p className="text-xs text-muted-foreground">Olá,</p>
+   244→            <p className="-mt-0.5 text-sm font-bold text-foreground">{user?.username}</p>
+   245→          </div>
+   246→        </button>
+   247→
+   248→        <div className="flex items-center gap-2">
+   249→          <button
+   250→            onClick={() => navigate("deposit")}
+   251→            className="glass card-press flex items-center gap-1.5 rounded-full px-3 py-1.5"
+   252→          >
+   253→            <Wallet className="h-4 w-4 text-gold" />
+   254→            <span className="text-sm font-bold text-gold">{formatKz(wallet?.balance)}</span>
+   255→          </button>
+   256→          {/* Notifications bell + dropdown */}
+   257→          <div className="relative" ref={notifDropdownRef}>
+   258→            <button
+   259→              onClick={() => {
+   260→                setShowNotifDropdown((v) => !v);
+   261→              }}
+   262→              className="relative flex h-9 w-9 items-center justify-center rounded-full glass"
+   263→            >
+   264→              <Bell className="h-4 w-4" />
+   265→              {unread > 0 && (
+   266→                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold text-white">
+   267→                  {unread > 9 ? "9+" : unread}
+   268→                </span>
+   269→              )}
+   270→            </button>
+   271→            <AnimatePresence>
+   272→              {showNotifDropdown && (
+   273→                <motion.div
+   274→                  initial={{ opacity: 0, y: -8, scale: 0.96 }}
+   275→                  animate={{ opacity: 1, y: 0, scale: 1 }}
+   276→                  exit={{ opacity: 0, y: -8, scale: 0.96 }}
+   277→                  transition={{ duration: 0.18 }}
+   278→                  className="glass absolute right-0 top-11 z-50 w-72 overflow-hidden rounded-2xl shadow-2xl"
+   279→                >
+   280→                  <div className="flex items-center justify-between border-b border-white/5 px-3 py-2">
+   281→                    <p className="text-xs font-bold uppercase text-muted-foreground">
+   282→                      Notificações
+   283→                    </p>
+   284→                    <button
+   285→                      onClick={() => {
+   286→                        navigate("notifications");
+   287→                        setShowNotifDropdown(false);
+   288→                      }}
+   289→                      className="text-[11px] text-gold hover:underline"
+   290→                    >
+   291→                      Ver todas
+   292→                    </button>
+   293→                  </div>
+   294→                  <div className="max-h-72 overflow-y-auto nice-scroll">
+   295→                    {notifications.length === 0 ? (
+   296→                      <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+   297→                        Sem notificações.
+   298→                      </p>
+   299→                    ) : (
+   300→                      notifications.slice(0, 5).map((n) => (
+   301→                        <button
+   302→                          key={n.id}
+   303→                          onClick={() => {
+   304→                            navigate("notifications");
+   305→                            setShowNotifDropdown(false);
+   306→                          }}
+   307→                          className={`flex w-full items-start gap-2 px-3 py-2 text-left transition-colors hover:bg-white/5 ${
+   308→                            !n.isRead ? "bg-gold/5" : ""
+   309→                          }`}
+   310→                        >
+   311→                          <span
+   312→                            className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+   313→                              n.isRead ? "bg-white/20" : "bg-gold"
+   314→                            }`}
+   315→                          />
+   316→                          <div className="min-w-0 flex-1">
+   317→                            <p className="truncate text-xs font-semibold text-foreground">
+   318→                              {n.title}
+   319→                            </p>
+   320→                            <p className="line-clamp-2 text-[11px] text-muted-foreground">
+   321→                              {n.message}
+   322→                            </p>
+   323→                          </div>
+   324→                        </button>
+   325→                      ))
+   326→                    )}
+   327→                  </div>
+   328→                </motion.div>
+   329→              )}
+   330→            </AnimatePresence>
+   331→          </div>
+   332→        </div>
+   333→      </header>
+   334→
+   335→      {/* Online players count badge */}
+   336→      <div className="mt-3 flex items-center gap-2">
+   337→        <span className="flex items-center gap-1.5 rounded-full bg-emerald/15 px-2.5 py-1 text-[11px] font-semibold text-emerald">
+   338→          <Circle className="h-2 w-2 fill-emerald" />
+   339→          {onlineCount !== null ? `${onlineCount} jogadores online` : "A contar jogadores..."}
+   340→        </span>
+   341→      </div>
+   342→
+   343→      {/* Tournament banner carousel */}
+   344→      <div className="relative mt-3">
+   345→        <AnimatePresence mode="wait">
+   346→          <motion.div
+   347→            key={bannerIdx}
+   348→            initial={{ opacity: 0, scale: 0.96 }}
+   349→            animate={{ opacity: 1, scale: 1 }}
+   350→            exit={{ opacity: 0, scale: 0.96 }}
+   351→            transition={{ duration: 0.4 }}
+   352→            onClick={() => navigate("tournament")}
+   353→            className={`card-press relative cursor-pointer overflow-hidden rounded-2xl bg-gradient-to-br ${TOURNAMENT_BANNERS[bannerIdx].bg} p-4 ${TOURNAMENT_BANNERS[bannerIdx].glow}`}
+   354→          >
+   355→            <div className="absolute -right-6 -top-6 text-8xl opacity-20">
+   356→              {TOURNAMENT_BANNERS[bannerIdx].emoji}
+   357→            </div>
+   358→            <Badge className="bg-gold text-black">{TOURNAMENT_BANNERS[bannerIdx].badge}</Badge>
+   359→            <h3 className="mt-2 text-xl font-extrabold text-white">
+   360→              {TOURNAMENT_BANNERS[bannerIdx].name}
+   361→            </h3>
+   362→            <p className="text-sm text-white/70">Premiação final • {TOURNAMENT_BANNERS[bannerIdx].startsIn}</p>
+   363→            <p className="text-2xl font-extrabold text-gold">
+   364→              {formatKz(TOURNAMENT_BANNERS[bannerIdx].prize)}
+   365→            </p>
+   366→            <Button
+   367→              onClick={(e) => {
+   368→                e.stopPropagation();
+   369→                navigate("tournament");
+   370→              }}
+   371→              className="mt-3 h-9 rounded-xl bg-gold text-black hover:bg-amber-400"
+   372→            >
+   373→              <Trophy className="h-4 w-4" /> Participar
+   374→            </Button>
+   375→          </motion.div>
+   376→        </AnimatePresence>
+   377→        {/* Dots */}
+   378→        <div className="mt-2 flex justify-center gap-1.5">
+   379→          {TOURNAMENT_BANNERS.map((b, i) => (
+   380→            <button
+   381→              key={b.id}
+   382→              onClick={() => setBannerIdx(i)}
+   383→              className={`h-1.5 rounded-full transition-all ${
+   384→                i === bannerIdx ? "w-6 bg-gold" : "w-1.5 bg-white/20"
+   385→              }`}
+   386→              aria-label={`Banner ${i + 1}`}
+   387→            />
+   388→          ))}
+   389→        </div>
+   390→      </div>
+   391→
+   392→      {/* Quick stats */}
+   393→      <div className="mt-3 grid grid-cols-3 gap-2">
+   394→        <QuickStat
+   395→          icon={<Gamepad2 className="h-3.5 w-3.5 text-gold" />}
+   396→          label="Hoje"
+   397→          value="3 jogos"
+   398→        />
+   399→        <QuickStat
+   400→          icon={<Flame className="h-3.5 w-3.5 text-emerald" />}
+   401→          label="Semana"
+   402→          value="68% win"
+   403→        />
+   404→        <QuickStat
+   405→          icon={<Trophy className="h-3.5 w-3.5 text-purple-400" />}
+   406→          label="Rank"
+   407→          value="#42"
+   408→        />
+   409→      </div>
+   410→
+   411→      {/* Live activity feed */}
+   412→      <div className="glass mt-3 rounded-2xl p-3">
+   413→        <div className="mb-2 flex items-center gap-1.5">
+   414→          <Activity className="h-3.5 w-3.5 text-emerald" />
+   415→          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+   416→            Atividade ao vivo
+   417→          </p>
+   418→          <span className="ml-auto flex items-center gap-1 text-[10px] text-emerald">
+   419→            <Circle className="h-1.5 w-1.5 fill-emerald" /> live
+   420→          </span>
+   421→        </div>
+   422→        <div className="no-scrollbar flex gap-2 overflow-x-auto">
+   423→          {ACTIVITY_FEED.map((a) => (
+   424→            <div
+   425→              key={a.id}
+   426→              className="min-w-[200px] flex-1 rounded-xl bg-white/[0.03] p-2"
+   427→            >
+   428→              <p className="text-xs text-foreground">
+   429→                <span className="mr-1">{a.emoji}</span>
+   430→                {a.text}
+   431→              </p>
+   432→              <p className="mt-0.5 text-[10px] text-muted-foreground">{a.time}</p>
+   433→            </div>
+   434→          ))}
+   435→        </div>
+   436→      </div>
+   437→
+   438→      {/* Daily Bonus button */}
+   439→      <button
+   440→        onClick={claimDailyBonus}
+   441→        disabled={bonusClaimedToday || claimingBonus}
+   442→        className={`card-press mt-3 flex w-full items-center gap-3 rounded-2xl border p-3 text-left ${
+   443→          bonusClaimedToday
+   444→            ? "border-white/5 bg-white/[0.02] opacity-60"
+   445→            : "border-gold/30 bg-gold/10 bonus-pulse"
+   446→        }`}
+   447→      >
+   448→        <div
+   449→          className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+   450→            bonusClaimedToday ? "bg-white/5" : "bg-gold/20"
+   451→          }`}
+   452→        >
+   453→          {claimingBonus ? (
+   454→            <Loader2 className="h-5 w-5 animate-spin text-gold" />
+   455→          ) : (
+   456→            <Gift className={`h-5 w-5 ${bonusClaimedToday ? "text-muted-foreground" : "text-gold"}`} />
+   457→          )}
+   458→        </div>
+   459→        <div className="flex-1">
+   460→          <p className={`text-sm font-bold ${bonusClaimedToday ? "text-muted-foreground" : "text-gold"}`}>
+   461→            {bonusClaimedToday ? "Bónus Diário Resgatado" : "Resgatar Bónus Diário"}
+   462→          </p>
+   463→          <p className="text-[11px] text-muted-foreground">
+   464→            {bonusClaimedToday
+   465→              ? "Volta amanhã para mais!"
+   466→              : `+${formatKz(DAILY_BONUS_AMOUNT)} disponíveis agora`}
+   467→          </p>
+   468→        </div>
+   469→        {!bonusClaimedToday && (
+   470→          <ChevronRight className="h-4 w-4 text-gold" />
+   471→        )}
+   472→      </button>
+   473→
+   474→      {/* Main actions */}
+   475→      <div className="mt-5 grid grid-cols-1 gap-3">
+   476→        <ActionButton
+   477→          icon={<Zap className="h-6 w-6" />}
+   478→          title="JOGAR AGORA"
+   479→          subtitle="Quick match • 1.000 Kz"
+   480→          gradient="from-gold to-amber-500"
+   481→          textColor="text-black"
+   482→          glow="glow-gold"
+   483→          onClick={handleQuickMatch}
+   484→          loading={quickLoading}
+   485→        />
+   486→        <div className="grid grid-cols-2 gap-3">
+   487→          <ActionButton
+   488→            icon={<Plus className="h-5 w-5" />}
+   489→            title="CRIAR SALA"
+   490→            subtitle="Convida amigos"
+   491→            gradient="from-purple to-purple/70"
+   492→            textColor="text-white"
+   493→            glow="glow-purple"
+   494→            compact
+   495→            onClick={() => navigate("create-room")}
+   496→          />
+   497→          <ActionButton
+   498→            icon={<Users className="h-5 w-5" />}
+   499→            title="SALAS"
+   500→            subtitle="Disponíveis"
+   501→            gradient="from-emerald to-emerald/70"
+   502→            textColor="text-black"
+   503→            glow="glow-emerald"
+   504→            compact
+   505→            onClick={() => navigate("rooms")}
+   506→          />
+   507→        </div>
+   508→      </div>
+   509→
+   510→      {/* Active rooms */}
+   511→      <section className="mt-6">
+   512→        <div className="mb-2 flex items-center justify-between">
+   513→          <h2 className="text-sm font-bold text-foreground">Salas Ativas</h2>
+   514→          <button
+   515→            onClick={() => navigate("rooms")}
+   516→            className="flex items-center gap-1 text-xs text-gold"
+   517→          >
+   518→            Ver todas <ChevronRight className="h-3 w-3" />
+   519→          </button>
+   520→        </div>
+   521→
+   522→        {loadingRooms ? (
+   523→          <div className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-2">
+   524→            {[0, 1, 2].map((i) => (
+   525→              <div key={i} className="skeleton min-w-[200px] rounded-2xl p-3" style={{ height: 96 }}>
+   526→                <div className="flex items-center justify-between">
+   527→                  <div className="skeleton h-5 w-14 rounded-full" />
+   528→                  <div className="skeleton h-3 w-12 rounded" />
+   529→                </div>
+   530→                <div className="skeleton mt-3 h-4 w-32 rounded" />
+   531→                <div className="mt-2 flex items-center justify-between">
+   532→                  <div className="skeleton h-3 w-10 rounded" />
+   533→                  <div className="skeleton h-3 w-12 rounded" />
+   534→                </div>
+   535→              </div>
+   536→            ))}
+   537→          </div>
+   538→        ) : rooms.length === 0 ? (
+   539→          <div className="rounded-xl border border-white/5 bg-white/[0.02] p-6 text-center">
+   540→            <p className="text-3xl">🎮</p>
+   541→            <p className="mt-1 text-sm text-muted-foreground">Nenhuma sala ativa agora.</p>
+   542→          </div>
+   543→        ) : (
+   544→          <div className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-2">
+   545→            {rooms.map((r) => (
+   546→              <RoomMiniCard key={r.id} room={r} onClick={() => navigate("game-room", { roomId: r.id })} />
+   547→            ))}
+   548→          </div>
+   549→        )}
+   550→      </section>
+   551→
+   552→      {/* Top players */}
+   553→      <section className="mt-6">
+   554→        <div className="mb-2 flex items-center justify-between">
+   555→          <h2 className="text-sm font-bold text-foreground">Top Jogadores</h2>
+   556→          <button
+   557→            onClick={() => navigate("ranking")}
+   558→            className="flex items-center gap-1 text-xs text-gold"
+   559→          >
+   560→            Ranking <ChevronRight className="h-3 w-3" />
+   561→          </button>
+   562→        </div>
+   563→        <div className="glass overflow-hidden rounded-2xl">
+   564→          {loadingPlayers ? (
+   565→            [0, 1, 2, 3, 4].map((i) => (
+   566→              <div
+   567→                key={i}
+   568→                className={`flex items-center gap-3 px-4 py-2.5 ${
+   569→                  i < 4 ? "border-b border-white/5" : ""
+   570→                }`}
+   571→              >
+   572→                <div className="skeleton h-7 w-7 rounded-full" />
+   573→                <div className="skeleton h-8 w-8 rounded-full" />
+   574→                <div className="flex-1 space-y-1.5">
+   575→                  <div className="skeleton h-3 w-24 rounded" />
+   576→                  <div className="skeleton h-2 w-32 rounded" />
+   577→                </div>
+   578→                <div className="skeleton h-3 w-16 rounded" />
+   579→              </div>
+   580→            ))
+   581→          ) : topPlayers.length === 0 ? (
+   582→            <div className="p-6 text-center">
+   583→              <p className="text-3xl">🏆</p>
+   584→              <p className="mt-1 text-sm text-muted-foreground">Sem dados ainda.</p>
+   585→            </div>
+   586→          ) : (
+   587→            topPlayers.map((p, idx) => (
+   588→              <div
+   589→                key={p.userId}
+   590→                className={`flex items-center gap-3 px-4 py-2.5 ${
+   591→                  idx < topPlayers.length - 1 ? "border-b border-white/5" : ""
+   592→                }`}
+   593→              >
+   594→                <span
+   595→                  className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+   596→                    idx === 0
+   597→                      ? "bg-gold text-black"
+   598→                      : idx === 1
+   599→                      ? "bg-slate-300 text-black"
+   600→                      : idx === 2
+   601→                      ? "bg-amber-700 text-white"
+   602→                      : "bg-white/10 text-white/70"
+   603→                  }`}
+   604→                >
+   605→                  {idx + 1}
+   606→                </span>
+   607→                <div className="relative">
+   608→                  <Avatar className="h-8 w-8 bg-purple/40 text-sm">
+   609→                    <AvatarFallback>{p.avatar}</AvatarFallback>
+   610→                  </Avatar>
+   611→                  {p.isOnline && <span className="online-dot online-dot-sm" />}
+   612→                </div>
+   613→                <div className="flex-1">
+   614→                  <p className="text-sm font-semibold text-foreground">{p.username}</p>
+   615→                  <p className="text-[11px] text-muted-foreground">
+   616→                    {p.city} • {p.totalWins} vitórias
+   617→                  </p>
+   618→                </div>
+   619→                <span className="text-sm font-bold text-gold">{formatKz(p.totalEarnings)}</span>
+   620→              </div>
+   621→            ))
+   622→          )}
+   623→        </div>
+   624→      </section>
+   625→
+   626→      <div className="mt-6 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+   627→        <Sparkles className="h-3 w-3 text-gold" />
+   628→        <span>Não Te Irritas • v1.2</span>
+   629→      </div>
+   630→    </div>
+   631→  );
+   632→}
+   633→
+   634→interface ActionButtonProps {
+   635→  icon: React.ReactNode;
+   636→  title: string;
+   637→  subtitle: string;
+   638→  gradient: string;
+   639→  textColor: string;
+   640→  glow: string;
+   641→  compact?: boolean;
+   642→  loading?: boolean;
+   643→  onClick: () => void;
+   644→}
+   645→
+   646→function ActionButton({
+   647→  icon,
+   648→  title,
+   649→  subtitle,
+   650→  gradient,
+   651→  textColor,
+   652→  glow,
+   653→  compact,
+   654→  loading,
+   655→  onClick,
+   656→}: ActionButtonProps) {
+   657→  return (
+   658→    <motion.button
+   659→      whileTap={{ scale: 0.95 }}
+   660→      whileHover={{ scale: 1.02 }}
+   661→      onClick={onClick}
+   662→      disabled={loading}
+   663→      className={`card-press relative flex ${compact ? "flex-col items-start gap-1 p-3" : "items-center gap-3 p-4"} overflow-hidden rounded-2xl bg-gradient-to-r ${gradient} ${glow} ${textColor} font-bold disabled:opacity-70`}
+   664→    >
+   665→      {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : icon}
+   666→      <div className="flex-1 text-left">
+   667→        <p className={`${compact ? "text-sm" : "text-lg"} font-extrabold leading-tight`}>{title}</p>
+   668→        <p className={`text-[11px] opacity-80`}>{subtitle}</p>
+   669→      </div>
+   670→      {!compact && <Gamepad2 className="h-6 w-6 opacity-50" />}
+   671→    </motion.button>
+   672→  );
+   673→}
+   674→
+   675→function QuickStat({
+   676→  icon,
+   677→  label,
+   678→  value,
+   679→}: {
+   680→  icon: React.ReactNode;
+   681→  label: string;
+   682→  value: string;
+   683→}) {
+   684→  return (
+   685→    <div className="glass card-press flex flex-col items-center gap-0.5 rounded-xl p-2 text-center">
+   686→      {icon}
+   687→      <p className="text-sm font-extrabold text-foreground">{value}</p>
+   688→      <p className="text-[9px] uppercase text-muted-foreground">{label}</p>
+   689→    </div>
+   690→  );
+   691→}
+   692→
+   693→function RoomMiniCard({ room, onClick }: { room: GameRoomInfo; onClick: () => void }) {
+   694→  return (
+   695→    <button
+   696→      onClick={onClick}
+   697→      className="card-press glass min-w-[200px] rounded-2xl p-3 text-left"
+   698→    >
+   699→      <div className="flex items-center justify-between">
+   700→        <Badge variant="secondary" className="bg-purple/30 text-white">
+   701→          {room.type}
+   702→        </Badge>
+   703→        <span className="text-[10px] text-muted-foreground">{room.code}</span>
+   704→      </div>
+   705→      <p className="mt-2 truncate text-sm font-bold">{room.name}</p>
+   706→      <div className="mt-2 flex items-center justify-between text-xs">
+   707→        <span className="text-muted-foreground">{room.playerCount}/{room.maxPlayers} 👥</span>
+   708→        <span className="font-bold text-gold">{formatKz(room.prizePool)}</span>
+   709→      </div>
+   710→    </button>
+   711→  );
+   712→}
+   713→
