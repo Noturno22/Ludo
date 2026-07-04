@@ -1,17 +1,11 @@
 import { createServer } from 'http'
 import { Server, Socket } from 'socket.io'
 
-const httpServer = createServer()
-const io = new Server(httpServer, {
-  path: '/',
-  cors: { origin: '*', methods: ['GET', 'POST'] },
-  pingTimeout: 60000,
-  pingInterval: 25000,
-})
+// ============================================================
+// Tipos — 4 peças por jogador (modelagem completa do Ludo)
+// ============================================================
+interface Token { id: number; progress: number } // -1 base, 0-50 path, 51-55 stretch, 56 finished
 
-// ============================================================
-// Tipos
-// ============================================================
 interface RoomPlayer {
   socketId: string
   userId: string
@@ -20,9 +14,8 @@ interface RoomPlayer {
   color: 'red' | 'green' | 'yellow' | 'blue'
   isHost: boolean
   isReady: boolean
-  position: number // 0-51 (caminho), -1 = base, 56 = casa final
-  tokensAtBase: number // quantas peças na base (0-4)
-  tokensFinished: number
+  tokens: Token[]          // 4 peças
+  consecutiveSixes: number // regra dos 3 seis
 }
 
 interface GameRoom {
@@ -31,17 +24,17 @@ interface GameRoom {
   betAmount: number
   maxPlayers: number
   status: 'WAITING' | 'COUNTDOWN' | 'PLAYING' | 'FINISHED'
-  players: Map<string, RoomPlayer> // socketId -> player
-  currentTurn: string | null // socketId
+  players: Map<string, RoomPlayer>   // socketId → player
+  currentTurn: string | null         // socketId
   diceValue: number | null
   diceRolled: boolean
+  movableTokenIds: number[]          // peças que o jogador atual pode mover
   countdownEndsAt?: number
   turnEndsAt?: number
   winnerId?: string | null
   createdAt: number
   chatMessages: ChatMsg[]
   prizePool: number
-  lastRollAt?: number
 }
 
 interface ChatMsg {
@@ -74,8 +67,24 @@ interface LiveStream {
 }
 
 // ============================================================
+// Constantes do tabuleiro (espelho de src/lib/ludo.ts)
+// ============================================================
+const PATH_LENGTH = 52
+const HOME_STRETCH_LENGTH = 5
+const COLOR_START: Record<string, number> = { red: 0, green: 13, yellow: 26, blue: 39 }
+const SAFE_SQUARES = new Set<number>([0, 8, 13, 21, 26, 34, 39, 47])
+
+// ============================================================
 // Estado em memória
 // ============================================================
+const httpServer = createServer()
+const io = new Server(httpServer, {
+  path: '/',
+  cors: { origin: '*', methods: ['GET', 'POST'] },
+  pingTimeout: 60000,
+  pingInterval: 25000,
+})
+
 const rooms = new Map<string, GameRoom>()
 const streams = new Map<string, LiveStream>()
 const socketToRoom = new Map<string, string>()
@@ -85,9 +94,45 @@ const socketToUser = new Map<string, { userId: string; username: string; avatar:
 const COLORS = ['red', 'green', 'yellow', 'blue'] as const
 const genId = () => Math.random().toString(36).slice(2, 11)
 
+function createTokens(): Token[] {
+  return [
+    { id: 0, progress: -1 },
+    { id: 1, progress: -1 },
+    { id: 2, progress: -1 },
+    { id: 3, progress: -1 },
+  ]
+}
+
+function countFinished(t: Token[]): number { return t.filter((x) => x.progress === 56).length }
+function countAtBase(t: Token[]): number { return t.filter((x) => x.progress === -1).length }
+
+/**
+ * Tokens que o jogador pode mover com o valor do dado atual.
+ */
+function getMovableTokens(tokens: Token[], dice: number): number[] {
+  const movable: number[] = []
+  for (const t of tokens) {
+    if (t.progress === 56) continue
+    if (t.progress === -1) {
+      if (dice === 6) movable.push(t.id)
+    } else if (t.progress + dice <= 56) {
+      movable.push(t.id)
+    }
+  }
+  return movable
+}
+
+/**
+ * Índice absoluto (0..51) da peça no PATH. Retorna null se a peça não
+ * estiver no caminho principal (base / home-stretch / finished).
+ */
+function tokenPathIndex(color: string, progress: number): number | null {
+  if (progress < 0 || progress > 50) return null
+  return (COLOR_START[color] + progress) % PATH_LENGTH
+}
+
 function broadcastRoomState(room: GameRoom) {
-  const state = serializeRoom(room)
-  io.to(`room:${room.id}`).emit('room:state', state)
+  io.to(`room:${room.id}`).emit('room:state', serializeRoom(room))
 }
 
 function serializeRoom(room: GameRoom) {
@@ -100,6 +145,7 @@ function serializeRoom(room: GameRoom) {
     currentTurn: room.currentTurn,
     diceValue: room.diceValue,
     diceRolled: room.diceRolled,
+    movableTokenIds: room.movableTokenIds,
     countdownEndsAt: room.countdownEndsAt,
     turnEndsAt: room.turnEndsAt,
     winnerId: room.winnerId,
@@ -112,11 +158,23 @@ function serializeRoom(room: GameRoom) {
       color: p.color,
       isHost: p.isHost,
       isReady: p.isReady,
-      position: p.position,
-      tokensAtBase: p.tokensAtBase,
-      tokensFinished: p.tokensFinished,
+      tokens: p.tokens,
+      tokensAtBase: countAtBase(p.tokens),
+      tokensFinished: countFinished(p.tokens),
     })),
     chatMessages: room.chatMessages.slice(-50),
+  }
+}
+
+function sysMsg(content: string, avatar = '🎮'): ChatMsg {
+  return {
+    id: genId(),
+    userId: 'system',
+    username: 'Sistema',
+    avatar,
+    content,
+    type: 'SYSTEM',
+    timestamp: Date.now(),
   }
 }
 
@@ -133,15 +191,7 @@ function startCountdown(room: GameRoom) {
       room.turnEndsAt = Date.now() + 30000
     }
     broadcastRoomState(room)
-    io.to(`room:${room.id}`).emit('chat:message', {
-      id: genId(),
-      userId: 'system',
-      username: 'Sistema',
-      avatar: '🎮',
-      content: '🏁 O jogo começou! Boa sorte a todos!',
-      type: 'SYSTEM',
-      timestamp: Date.now(),
-    })
+    io.to(`room:${room.id}`).emit('chat:message', sysMsg('🏁 O jogo começou! Boa sorte a todos!'))
   }, 3000)
 }
 
@@ -153,24 +203,20 @@ function nextTurn(room: GameRoom) {
   room.currentTurn = next.socketId
   room.diceValue = null
   room.diceRolled = false
+  room.movableTokenIds = []
   room.turnEndsAt = Date.now() + 30000
   broadcastRoomState(room)
 }
 
-function checkWinner(room: GameRoom) {
+function checkWinner(room: GameRoom): boolean {
   for (const p of room.players.values()) {
-    if (p.tokensFinished >= 4) {
+    if (countFinished(p.tokens) >= 4) {
       room.winnerId = p.userId
       room.status = 'FINISHED'
-      io.to(`room:${room.id}`).emit('chat:message', {
-        id: genId(),
-        userId: 'system',
-        username: 'Sistema',
-        avatar: '🏆',
-        content: `🏆 ${p.username} venceu a partida e levou ${room.prizePool.toLocaleString('pt-AO')} Kz!`,
-        type: 'SYSTEM',
-        timestamp: Date.now(),
-      })
+      io.to(`room:${room.id}`).emit('chat:message', sysMsg(
+        `🏆 ${p.username} venceu a partida e levou ${room.prizePool.toLocaleString('pt-AO')} Kz!`,
+        '🏆'
+      ))
       io.to(`room:${room.id}`).emit('game:winner', {
         userId: p.userId,
         username: p.username,
@@ -182,6 +228,81 @@ function checkWinner(room: GameRoom) {
     }
   }
   return false
+}
+
+/**
+ * Executa o movimento de uma peça: soltar da base, avançar no caminho,
+ * capturar adversários, entrar na home-stretch, finalizar.
+ * Retorna `{ extraTurn }` indicando se o jogador ganha turno extra.
+ */
+function executeMove(
+  room: GameRoom,
+  player: RoomPlayer,
+  tokenId: number,
+  dice: number
+): { extraTurn: boolean; captured: boolean; finished: boolean } {
+  const token = player.tokens.find((t) => t.id === tokenId)
+  if (!token) return { extraTurn: false, captured: false, finished: false }
+
+  let captured = false
+  let finished = false
+
+  if (token.progress === -1) {
+    // Soltar peça da base (requer 6)
+    token.progress = 0
+  } else {
+    const newProgress = token.progress + dice
+    if (newProgress > 56) {
+      // não pode ultrapassar o fim — não deveria chegar aqui pois getMovableTokens filtra
+      return { extraTurn: false, captured: false, finished: false }
+    }
+    token.progress = newProgress
+
+    if (newProgress === 56) {
+      finished = true
+    } else if (token.progress <= 50) {
+      // Continua no caminho principal — verifica captura
+      const myPathIdx = tokenPathIndex(player.color, token.progress)
+      if (myPathIdx !== null && !SAFE_SQUARES.has(myPathIdx)) {
+        for (const other of room.players.values()) {
+          if (other.socketId === player.socketId) continue
+          for (const ot of other.tokens) {
+            if (ot.progress < 0 || ot.progress > 50) continue
+            const oPathIdx = tokenPathIndex(other.color, ot.progress)
+            if (oPathIdx === myPathIdx) {
+              ot.progress = -1 // capturada → volta à base
+              captured = true
+              io.to(`room:${room.id}`).emit('chat:message', sysMsg(
+                `💥 ${player.username} capturou uma peça de ${other.username}!`,
+                '💥'
+              ))
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Emite animação do movimento
+  io.to(`room:${room.id}`).emit('game:move-update', {
+    socketId: player.socketId,
+    tokenId,
+    progress: token.progress,
+    tokens: player.tokens,
+    captured,
+    finished,
+  })
+
+  if (finished) {
+    io.to(`room:${room.id}`).emit('chat:message', sysMsg(
+      `🏁 ${player.username} terminou uma peça! (${countFinished(player.tokens)}/4)`,
+      '🏁'
+    ))
+  }
+
+  // Turno extra: tirou 6, capturou, ou finalizou peça
+  const extraTurn = dice === 6 || captured || finished
+  return { extraTurn, captured, finished }
 }
 
 // ============================================================
@@ -209,11 +330,25 @@ io.on('connection', (socket: Socket) => {
         currentTurn: null,
         diceValue: null,
         diceRolled: false,
+        movableTokenIds: [],
         createdAt: Date.now(),
         chatMessages: [],
         prizePool: 0,
       }
       rooms.set(data.roomId, room)
+    }
+
+    // Se o jogador já está na sala (reconexão), apenas atualiza socketId
+    const existing = Array.from(room.players.values()).find((p) => p.userId === data.userId)
+    if (existing) {
+      room.players.delete(existing.socketId)
+      existing.socketId = socket.id
+      room.players.set(socket.id, existing)
+      socketToRoom.set(socket.id, data.roomId)
+      socket.join(`room:${data.roomId}`)
+      socketToUser.set(socket.id, { userId: data.userId, username: data.username, avatar: data.avatar })
+      broadcastRoomState(room)
+      return
     }
 
     if (room.players.size >= room.maxPlayers) {
@@ -233,29 +368,17 @@ io.on('connection', (socket: Socket) => {
       color,
       isHost,
       isReady: isHost,
-      position: -1,
-      tokensAtBase: 4,
-      tokensFinished: 0,
+      tokens: createTokens(),
+      consecutiveSixes: 0,
     }
     room.players.set(socket.id, player)
     socketToRoom.set(socket.id, data.roomId)
     socket.join(`room:${data.roomId}`)
-
     socketToUser.set(socket.id, { userId: data.userId, username: data.username, avatar: data.avatar })
 
-    // Chat welcome
-    const sysMsg: ChatMsg = {
-      id: genId(),
-      userId: 'system',
-      username: 'Sistema',
-      avatar: '🎮',
-      content: `${data.username} entrou na sala.`,
-      type: 'SYSTEM',
-      timestamp: Date.now(),
-    }
-    room.chatMessages.push(sysMsg)
-    io.to(`room:${data.roomId}`).emit('chat:message', sysMsg)
-
+    const welcome = sysMsg(`${data.username} entrou na sala.`)
+    room.chatMessages.push(welcome)
+    io.to(`room:${data.roomId}`).emit('chat:message', welcome)
     broadcastRoomState(room)
   })
 
@@ -270,7 +393,6 @@ io.on('connection', (socket: Socket) => {
     player.isReady = !player.isReady
     broadcastRoomState(room)
 
-    // Auto start if all ready & >= 2 players
     const allReady = Array.from(room.players.values()).every((p) => p.isReady)
     if (allReady && room.players.size >= 2 && room.status === 'WAITING') {
       room.prizePool = room.betAmount * room.players.size
@@ -287,15 +409,7 @@ io.on('connection', (socket: Socket) => {
     const player = room.players.get(socket.id)
     if (player) {
       room.players.delete(socket.id)
-      room.chatMessages.push({
-        id: genId(),
-        userId: 'system',
-        username: 'Sistema',
-        avatar: '🎮',
-        content: `${player.username} saiu da sala.`,
-        type: 'SYSTEM',
-        timestamp: Date.now(),
-      })
+      room.chatMessages.push(sysMsg(`${player.username} saiu da sala.`))
     }
     socket.leave(`room:${roomId}`)
     socketToRoom.delete(socket.id)
@@ -303,15 +417,15 @@ io.on('connection', (socket: Socket) => {
     if (room.players.size === 0) {
       rooms.delete(roomId)
     } else {
-      // Pass host
       if (player?.isHost) {
         const next = Array.from(room.players.values())[0]
         next.isHost = true
       }
       if (room.currentTurn === socket.id) {
         nextTurn(room)
+      } else {
+        broadcastRoomState(room)
       }
-      broadcastRoomState(room)
     }
   })
 
@@ -326,13 +440,8 @@ io.on('connection', (socket: Socket) => {
     const content = String(data.content || '').trim().slice(0, 500)
     if (!content) return
     const msg: ChatMsg = {
-      id: genId(),
-      userId: user.userId,
-      username: user.username,
-      avatar: user.avatar,
-      content,
-      type: 'USER',
-      timestamp: Date.now(),
+      id: genId(), userId: user.userId, username: user.username, avatar: user.avatar,
+      content, type: 'USER', timestamp: Date.now(),
     }
     room.chatMessages.push(msg)
     io.to(`room:${roomId}`).emit('chat:message', msg)
@@ -346,13 +455,8 @@ io.on('connection', (socket: Socket) => {
     const user = socketToUser.get(socket.id)
     if (!user) return
     const msg: ChatMsg = {
-      id: genId(),
-      userId: user.userId,
-      username: user.username,
-      avatar: user.avatar,
-      content: data.emote,
-      type: 'EMOTE',
-      timestamp: Date.now(),
+      id: genId(), userId: user.userId, username: user.username, avatar: user.avatar,
+      content: data.emote, type: 'EMOTE', timestamp: Date.now(),
     }
     room.chatMessages.push(msg)
     io.to(`room:${roomId}`).emit('chat:message', msg)
@@ -369,145 +473,124 @@ io.on('connection', (socket: Socket) => {
       return
     }
     if (room.diceRolled) {
-      socket.emit('game:error', { message: 'Já rolou o dado. Move a peça!' })
+      socket.emit('game:error', { message: 'Já rolou o dado. Escolhe uma peça!' })
       return
     }
+    const player = room.players.get(socket.id)
+    if (!player) return
+
     const value = Math.floor(Math.random() * 6) + 1
     room.diceValue = value
     room.diceRolled = true
-    room.lastRollAt = Date.now()
-    room.turnEndsAt = Date.now() + 15000 // tempo para mover
-    io.to(`room:${roomId}`).emit('game:dice', { value, rolledBy: socket.id })
+    room.turnEndsAt = Date.now() + 15000 // tempo para escolher peça
+
+    // Calcula peças movimentáveis
+    room.movableTokenIds = getMovableTokens(player.tokens, value)
+
+    // Regra dos 3 seis seguidos
+    if (value === 6) {
+      player.consecutiveSixes += 1
+      if (player.consecutiveSixes >= 3) {
+        // 3 seis = perde a vez
+        io.to(`room:${roomId}`).emit('chat:message', sysMsg(
+          `😵 ${player.username} tirou 3 seis seguidos e perde a vez!`
+        ))
+        player.consecutiveSixes = 0
+        room.diceRolled = false
+        room.diceValue = null
+        room.movableTokenIds = []
+        io.to(`room:${roomId}`).emit('game:dice', { value, rolledBy: socket.id, movableTokenIds: [] })
+        nextTurn(room)
+        return
+      }
+    } else {
+      player.consecutiveSixes = 0
+    }
+
+    io.to(`room:${roomId}`).emit('game:dice', {
+      value,
+      rolledBy: socket.id,
+      movableTokenIds: room.movableTokenIds,
+    })
+
+    // Se não há peças movimentáveis, passa a vez automaticamente
+    if (room.movableTokenIds.length === 0) {
+      io.to(`room:${roomId}`).emit('chat:message', sysMsg(
+        `${player.username} não tem jogadas possíveis com ${value}.`
+      ))
+      // Pequeno delay para o jogador ver o dado
+      setTimeout(() => {
+        if (room.status !== 'PLAYING') return
+        if (room.currentTurn !== socket.id) return
+        room.diceRolled = false
+        room.diceValue = null
+        room.movableTokenIds = []
+        nextTurn(room)
+      }, 1500)
+      return
+    }
+
+    // Se só há 1 peça movimentável, executa automaticamente
+    if (room.movableTokenIds.length === 1) {
+      const autoId = room.movableTokenIds[0]
+      setTimeout(() => {
+        if (room.status !== 'PLAYING') return
+        if (room.currentTurn !== socket.id) return
+        if (!room.diceRolled) return
+        const result = executeMove(room, player, autoId, value)
+        player.consecutiveSixes = result.extraTurn && value === 6 ? player.consecutiveSixes : player.consecutiveSixes
+        if (checkWinner(room)) return
+        room.diceRolled = false
+        room.diceValue = null
+        room.movableTokenIds = []
+        if (result.extraTurn) {
+          room.turnEndsAt = Date.now() + 30000
+          broadcastRoomState(room)
+        } else {
+          nextTurn(room)
+        }
+      }, 800)
+      return
+    }
+
     broadcastRoomState(room)
   })
 
-  // ---------- GAME: MOVE ----------
-  socket.on('game:move', (data: { action: 'release' | 'advance' }) => {
+  // ---------- GAME: SELECT TOKEN ----------
+  socket.on('game:select', (data: { tokenId: number }) => {
     const roomId = socketToRoom.get(socket.id)
     if (!roomId) return
     const room = rooms.get(roomId)
     if (!room || room.status !== 'PLAYING') return
-    if (room.currentTurn !== socket.id) return
-    if (!room.diceRolled || !room.diceValue) return
-
+    if (room.currentTurn !== socket.id) {
+      socket.emit('game:error', { message: 'Não é a tua vez' })
+      return
+    }
+    if (!room.diceRolled || !room.diceValue) {
+      socket.emit('game:error', { message: 'Lança o dado primeiro!' })
+      return
+    }
     const player = room.players.get(socket.id)
     if (!player) return
-    const dice = room.diceValue
 
-    if (data.action === 'release') {
-      // precisa de 6 para tirar peça da base
-      if (dice !== 6) {
-        socket.emit('game:error', { message: 'Precisas de um 6 para tirar uma peça!' })
-        return
-      }
-      if (player.tokensAtBase <= 0) {
-        socket.emit('game:error', { message: 'Sem peças na base' })
-        return
-      }
-      player.tokensAtBase -= 1
-      player.position = 0
-      io.to(`room:${roomId}`).emit('game:move-update', {
-        socketId: socket.id,
-        position: player.position,
-        tokensAtBase: player.tokensAtBase,
-        tokensFinished: player.tokensFinished,
-      })
-      io.to(`room:${roomId}`).emit('chat:message', {
-        id: genId(),
-        userId: 'system',
-        username: 'Sistema',
-        avatar: '🎲',
-        content: `${player.username} tirou uma peça da base!`,
-        type: 'SYSTEM',
-        timestamp: Date.now(),
-      })
-      // 6 = joga de novo
-      room.diceRolled = false
-      room.diceValue = null
-      room.turnEndsAt = Date.now() + 30000
-      broadcastRoomState(room)
+    const tokenId = Number(data.tokenId)
+    if (!room.movableTokenIds.includes(tokenId)) {
+      socket.emit('game:error', { message: 'Peça inválida para este dado' })
       return
     }
 
-    if (data.action === 'advance') {
-      if (player.position < 0) {
-        socket.emit('game:error', { message: 'Tira uma peça da base primeiro!' })
-        return
-      }
-      const newPos = player.position + dice
-      if (newPos >= 56) {
-        // chegou ao fim
-        player.position = 56
-        player.tokensFinished += 1
-        player.tokensAtBase = player.tokensAtBase // mantém
-        if (player.tokensFinished >= 4) {
-          // reset base count para evitar bug
-        } else {
-          // volta a tirar peça da base
-          player.position = -1
-          if (player.tokensAtBase > 0) {
-            // mantém na base; próxima vez precisa 6
-          }
-        }
-        io.to(`room:${roomId}`).emit('chat:message', {
-          id: genId(),
-          userId: 'system',
-          username: 'Sistema',
-          avatar: '🏁',
-          content: `${player.username} terminou uma peça! (${player.tokensFinished}/4)`,
-          type: 'SYSTEM',
-          timestamp: Date.now(),
-        })
-        io.to(`room:${roomId}`).emit('game:move-update', {
-          socketId: socket.id,
-          position: player.position,
-          tokensAtBase: player.tokensAtBase,
-          tokensFinished: player.tokensFinished,
-        })
-        if (checkWinner(room)) return
-        // joga de novo
-        room.diceRolled = false
-        room.diceValue = null
-        room.turnEndsAt = Date.now() + 30000
-        broadcastRoomState(room)
-        return
-      }
-      // Verifica captura
-      let captured = false
-      for (const other of room.players.values()) {
-        if (other.socketId === socket.id) continue
-        if (other.position === newPos && other.position >= 0 && other.position < 51) {
-          other.position = -1
-          other.tokensAtBase += 1
-          captured = true
-          io.to(`room:${roomId}`).emit('chat:message', {
-            id: genId(),
-            userId: 'system',
-            username: 'Sistema',
-            avatar: '💥',
-            content: `${player.username} capturou uma peça de ${other.username}!`,
-            type: 'SYSTEM',
-            timestamp: Date.now(),
-          })
-        }
-      }
-      player.position = newPos
-      io.to(`room:${roomId}`).emit('game:move-update', {
-        socketId: socket.id,
-        position: player.position,
-        tokensAtBase: player.tokensAtBase,
-        tokensFinished: player.tokensFinished,
-      })
-      // 6 ou captura = joga de novo
-      if (dice === 6 || captured) {
-        room.diceRolled = false
-        room.diceValue = null
-        room.turnEndsAt = Date.now() + 30000
-      } else {
-        nextTurn(room)
-        return
-      }
+    const result = executeMove(room, player, tokenId, room.diceValue)
+    if (checkWinner(room)) return
+
+    room.diceRolled = false
+    room.diceValue = null
+    room.movableTokenIds = []
+
+    if (result.extraTurn) {
+      room.turnEndsAt = Date.now() + 30000
       broadcastRoomState(room)
+    } else {
+      nextTurn(room)
     }
   })
 
@@ -518,6 +601,9 @@ io.on('connection', (socket: Socket) => {
     const room = rooms.get(roomId)
     if (!room || room.status !== 'PLAYING') return
     if (room.currentTurn !== socket.id) return
+    room.diceRolled = false
+    room.diceValue = null
+    room.movableTokenIds = []
     nextTurn(room)
   })
 
@@ -561,13 +647,8 @@ io.on('connection', (socket: Socket) => {
     const user = socketToUser.get(socket.id)
     if (!user) return
     const msg: ChatMsg = {
-      id: genId(),
-      userId: user.userId,
-      username: user.username,
-      avatar: user.avatar,
-      content: String(data.content || '').slice(0, 300),
-      type: 'USER',
-      timestamp: Date.now(),
+      id: genId(), userId: user.userId, username: user.username, avatar: user.avatar,
+      content: String(data.content || '').slice(0, 300), type: 'USER', timestamp: Date.now(),
     }
     stream.chatMessages.push(msg)
     io.to(`stream:${streamId}`).emit('stream:chat:message', msg)
@@ -582,20 +663,13 @@ io.on('connection', (socket: Socket) => {
     if (!user) return
     const amount = Math.max(1, Number(data.amount) || 0)
     const msg: ChatMsg = {
-      id: genId(),
-      userId: user.userId,
-      username: user.username,
-      avatar: user.avatar,
-      content: `💰 Doou ${amount.toLocaleString('pt-AO')} Kz!`,
-      type: 'EMOTE',
-      timestamp: Date.now(),
+      id: genId(), userId: user.userId, username: user.username, avatar: user.avatar,
+      content: `💰 Doou ${amount.toLocaleString('pt-AO')} Kz!`, type: 'EMOTE', timestamp: Date.now(),
     }
     stream.chatMessages.push(msg)
     io.to(`stream:${streamId}`).emit('stream:chat:message', msg)
     io.to(`stream:${streamId}`).emit('stream:donation', {
-      from: user.username,
-      avatar: user.avatar,
-      amount,
+      from: user.username, avatar: user.avatar, amount,
     })
   })
 
@@ -620,15 +694,7 @@ io.on('connection', (socket: Socket) => {
         const player = room.players.get(socket.id)
         if (player) {
           room.players.delete(socket.id)
-          room.chatMessages.push({
-            id: genId(),
-            userId: 'system',
-            username: 'Sistema',
-            avatar: '🎮',
-            content: `${player.username} desconectou-se.`,
-            type: 'SYSTEM',
-            timestamp: Date.now(),
-          })
+          room.chatMessages.push(sysMsg(`${player.username} desconectou-se.`))
         }
         if (room.players.size === 0) {
           rooms.delete(roomId)
@@ -669,9 +735,5 @@ httpServer.listen(PORT, () => {
   console.log(`🎮 Não Te Irritas game service running on port ${PORT}`)
 })
 
-process.on('SIGTERM', () => {
-  httpServer.close(() => process.exit(0))
-})
-process.on('SIGINT', () => {
-  httpServer.close(() => process.exit(0))
-})
+process.on('SIGTERM', () => { httpServer.close(() => process.exit(0)) })
+process.on('SIGINT', () => { httpServer.close(() => process.exit(0)) })

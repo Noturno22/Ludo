@@ -9,19 +9,26 @@ import {
   Trophy,
   Loader2,
   Dices,
-  Footprints,
   LogOut,
   Crown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { api } from "@/lib/api";
+import { api, isDemoMode } from "@/lib/api";
 import { useAuthStore, useNavStore, useToast } from "@/lib/stores";
 import { getSocket } from "@/lib/socket";
-import { cn, colorClass, colorText, formatKz } from "@/lib/utils";
+import {
+  PATH,
+  HOME_STRETCH,
+  SAFE_SQUARES,
+  BASE_CORNERS,
+  DICE_FACES,
+  tokenToCoord,
+  type Token,
+} from "@/lib/ludo";
+import { cn, colorClass, formatKz } from "@/lib/utils";
 import type { WalletInfo } from "@/lib/types";
 
 interface Player {
@@ -32,9 +39,11 @@ interface Player {
   color: "red" | "green" | "yellow" | "blue";
   isHost: boolean;
   isReady: boolean;
-  position: number;
+  tokens: Token[];
   tokensAtBase: number;
   tokensFinished: number;
+  // legacy field kept for type compat with old room payloads
+  position?: number;
 }
 
 interface ChatMsg {
@@ -56,51 +65,20 @@ interface RoomState {
   currentTurn: string | null;
   diceValue: number | null;
   diceRolled: boolean;
+  movableTokenIds?: number[];
   winnerId?: string | null;
   prizePool: number;
+  countdownEndsAt?: number;
   turnEndsAt?: number;
   players: Player[];
   chatMessages: ChatMsg[];
 }
 
-// Path coordinates on a 15x15 grid (absolute index 0-51)
-const PATH: Array<[number, number]> = [
-  [6, 1], [6, 2], [6, 3], [6, 4], [6, 5],
-  [5, 6], [4, 6], [3, 6], [2, 6], [1, 6], [0, 6],
-  [0, 7],
-  [0, 8], [1, 8], [2, 8], [3, 8], [4, 8], [5, 8],
-  [6, 9], [6, 10], [6, 11], [6, 12], [6, 13], [6, 14],
-  [7, 14],
-  [8, 14], [8, 13], [8, 12], [8, 11], [8, 10], [8, 9],
-  [9, 8], [10, 8], [11, 8], [12, 8], [13, 8], [14, 8],
-  [14, 7],
-  [14, 6], [13, 6], [12, 6], [11, 6], [10, 6], [9, 6],
-  [8, 5], [8, 4], [8, 3], [8, 2], [8, 1], [8, 0],
-  [7, 0],
-  [6, 0],
-];
-
-// Home-stretch coords for finished positions (visual approximation)
-const HOME_STRETCH: Record<string, Array<[number, number]>> = {
-  red: [[7, 1], [7, 2], [7, 3], [7, 4], [7, 5]],
-  green: [[1, 7], [2, 7], [3, 7], [4, 7], [5, 7]],
-  yellow: [[7, 13], [7, 12], [7, 11], [7, 10], [7, 9]],
-  blue: [[13, 7], [12, 7], [11, 7], [10, 7], [9, 7]],
-};
-
-const COLOR_CORNERS: Record<string, { start: [number, number]; end: [number, number] }> = {
-  red: { start: [0, 0], end: [5, 5] },
-  green: { start: [0, 9], end: [5, 14] },
-  yellow: { start: [9, 9], end: [14, 14] },
-  blue: { start: [9, 0], end: [5, 5] }, // overlap fix below
-};
-
-const DICE_FACES = ["⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
+const COLOR_SLOTS = ["red", "green", "yellow", "blue"] as const;
 
 export default function GameScreen() {
   const navigate = useNavStore((s) => s.navigate);
   const reset = useNavStore((s) => s.reset);
-  const back = useNavStore((s) => s.back);
   const toast = useToast();
   const { user, setWallet } = useAuthStore();
   const roomId = useNavStore((s) => s.params.roomId as string | undefined);
@@ -110,12 +88,16 @@ export default function GameScreen() {
   const [showChat, setShowChat] = useState(false);
   const [chatInput, setChatInput] = useState("");
   const [winner, setWinner] = useState<Player | null>(null);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [turnRemaining, setTurnRemaining] = useState<number>(30);
+  const [demoBadge, setDemoBadge] = useState(false);
   const socketRef = useRef<ReturnType<typeof getSocket> | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   // Connect socket
   useEffect(() => {
     if (!roomId || !user) return;
+    setDemoBadge(isDemoMode());
     const sock = getSocket();
     if (!sock) return;
     socketRef.current = sock;
@@ -133,13 +115,30 @@ export default function GameScreen() {
     sock.on("connect", emitJoin);
 
     const onState = (s: RoomState) => setRoom(s);
-    const onDice = () => {
+    const onDice = (d: { value: number; rolledBy: string; movableTokenIds?: number[] }) => {
       setRolling(false);
+      // Optional UX nudge
+      if (d.rolledBy === sock.id && d.movableTokenIds && d.movableTokenIds.length > 1) {
+        // Player has to choose — highlight handled by movableTokenIds
+      }
+    };
+    const onMoveUpdate = () => {
+      // server emits room:state immediately after, so no extra work needed
     };
     const onWinner = (w: { userId: string; username: string; avatar: string; prizePool: number }) => {
       const p = room?.players.find((x) => x.userId === w.userId);
-      setWinner(p || ({ ...w, color: "red", socketId: "", isHost: false, isReady: true, position: 56, tokensAtBase: 0, tokensFinished: 4 } as Player));
-      // Refresh wallet (player might be the winner)
+      setWinner(
+        p || ({
+          ...w,
+          color: "red" as const,
+          socketId: "",
+          isHost: false,
+          isReady: true,
+          tokens: [],
+          tokensAtBase: 0,
+          tokensFinished: 4,
+        })
+      );
       api<WalletInfo>("/api/wallet/balance").then(setWallet).catch(() => {});
     };
     const onChat = (m: ChatMsg) => {
@@ -149,6 +148,7 @@ export default function GameScreen() {
 
     sock.on("room:state", onState);
     sock.on("game:dice", onDice);
+    sock.on("game:move-update", onMoveUpdate);
     sock.on("game:winner", onWinner);
     sock.on("chat:message", onChat);
     sock.on("game:error", onErr);
@@ -157,12 +157,42 @@ export default function GameScreen() {
       sock.off("connect", emitJoin);
       sock.off("room:state", onState);
       sock.off("game:dice", onDice);
+      sock.off("game:move-update", onMoveUpdate);
       sock.off("game:winner", onWinner);
       sock.off("chat:message", onChat);
       sock.off("game:error", onErr);
     };
-     
   }, [roomId, user?.id]);
+
+  // Countdown effect (3..2..1..GO)
+  useEffect(() => {
+    if (!room || room.status !== "COUNTDOWN" || !room.countdownEndsAt) {
+      setCountdown(null);
+      return;
+    }
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((room.countdownEndsAt! - Date.now()) / 1000));
+      setCountdown(remaining);
+    };
+    tick();
+    const id = setInterval(tick, 200);
+    return () => clearInterval(id);
+  }, [room?.status, room?.countdownEndsAt]);
+
+  // Turn timer
+  useEffect(() => {
+    if (!room || room.status !== "PLAYING" || !room.turnEndsAt) {
+      setTurnRemaining(30);
+      return;
+    }
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((room.turnEndsAt! - Date.now()) / 1000));
+      setTurnRemaining(remaining);
+    };
+    tick();
+    const id = setInterval(tick, 500);
+    return () => clearInterval(id);
+  }, [room?.status, room?.turnEndsAt, room?.currentTurn]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -170,6 +200,7 @@ export default function GameScreen() {
 
   const me = room?.players.find((p) => p.userId === user?.id);
   const isMyTurn = !!room && !!me && room.currentTurn === me.socketId;
+  const movableTokenIds: number[] = room?.movableTokenIds ?? [];
 
   function rollDice() {
     if (!isMyTurn || rolling || room?.diceRolled) return;
@@ -177,12 +208,10 @@ export default function GameScreen() {
     socketRef.current?.emit("game:roll");
   }
 
-  function move(action: "release" | "advance") {
-    socketRef.current?.emit("game:move", { action });
-  }
-
-  function passTurn() {
-    socketRef.current?.emit("game:pass");
+  function selectToken(tokenId: number) {
+    if (!isMyTurn || !room?.diceRolled) return;
+    if (!movableTokenIds.includes(tokenId)) return;
+    socketRef.current?.emit("game:select", { tokenId });
   }
 
   function leaveGame() {
@@ -213,7 +242,14 @@ export default function GameScreen() {
           <ArrowLeft className="h-5 w-5" />
         </button>
         <div className="text-center">
-          <p className="text-sm font-bold">{room.name}</p>
+          <p className="text-sm font-bold">
+            {room.name}
+            {demoBadge && (
+              <span className="ml-2 rounded-full bg-purple/30 px-2 py-0.5 align-middle text-[9px] font-bold text-purple-foreground">
+                DEMO
+              </span>
+            )}
+          </p>
           <p className="text-[10px] text-muted-foreground">
             Prémio: <span className="font-bold text-emerald">{formatKz(room.prizePool)}</span>
           </p>
@@ -247,30 +283,95 @@ export default function GameScreen() {
                 {p.isHost && <Crown className="h-3 w-3 text-gold" />}
               </div>
               <p className="mt-1 truncate text-[10px] font-bold text-white">{p.username}</p>
-              <p className="text-[9px] text-white/80">🏁 {p.tokensFinished}/4</p>
+              <p className="text-[9px] text-white/80">🏁 {p.tokensFinished ?? countFinished(p.tokens)}/4</p>
             </div>
           );
         })}
+        {/* Empty slots */}
+        {Array.from({ length: Math.max(0, room.maxPlayers - room.players.length) }).map((_, i) => (
+          <div
+            key={`empty-${i}`}
+            className="rounded-xl border-2 border-dashed border-white/10 p-2 text-center text-[10px] text-muted-foreground"
+          >
+            <div className="mx-auto my-1 h-6 w-6 rounded-full bg-white/5" />
+            À espera...
+          </div>
+        ))}
       </div>
+
+      {/* Countdown overlay */}
+      <AnimatePresence>
+        {countdown !== null && countdown > 0 && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.5 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.5 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          >
+            <motion.div
+              key={countdown}
+              initial={{ scale: 2, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.5, opacity: 0 }}
+              className="text-9xl font-extrabold text-gold glow-gold"
+            >
+              {countdown}
+            </motion.div>
+          </motion.div>
+        )}
+        {countdown === 0 && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.5 }}
+            animate={{ opacity: 1, scale: 1.2 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          >
+            <div className="text-8xl font-extrabold text-emerald glow-emerald">GO!</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Board */}
       <div className="mt-3 flex justify-center">
-        <Board room={room} myUserId={user?.id} />
+        <Board
+          room={room}
+          myUserId={user?.id}
+          movableTokenIds={movableTokenIds}
+          isMyTurn={isMyTurn && !!room.diceRolled}
+          onSelectToken={selectToken}
+        />
       </div>
 
       {/* Turn + dice controls */}
       <div className="glass mt-4 rounded-2xl p-4">
+        {/* Turn timer bar */}
+        {room.status === "PLAYING" && (
+          <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-white/5">
+            <div
+              className={cn(
+                "h-full rounded-full transition-all",
+                turnRemaining <= 5 ? "bg-red-500" : turnRemaining <= 10 ? "bg-amber-400" : "bg-gold"
+              )}
+              style={{ width: `${Math.max(0, Math.min(100, (turnRemaining / 30) * 100))}%` }}
+            />
+          </div>
+        )}
+
         <div className="mb-3 flex items-center justify-between">
           <div>
             <p className="text-xs text-muted-foreground">Vez de</p>
-            <p className={cn("text-sm font-bold", room.currentTurn === me?.socketId ? "text-gold" : "")}>
+            <p className={cn("text-sm font-bold", isMyTurn ? "text-gold" : "")}>
               {isMyTurn ? "TU!" : currentTurnName(room)}
             </p>
           </div>
           <Dice value={room.diceValue} rolling={rolling} />
         </div>
 
-        {!isMyTurn ? (
+        {room.status !== "PLAYING" ? (
+          <p className="rounded-xl bg-white/5 py-3 text-center text-xs text-muted-foreground">
+            {room.status === "COUNTDOWN" ? "A iniciar..." : room.status === "FINISHED" ? "Jogo terminado" : "À espera de jogadores..."}
+          </p>
+        ) : !isMyTurn ? (
           <p className="rounded-xl bg-white/5 py-3 text-center text-xs text-muted-foreground">
             À espera da jogada do adversário...
           </p>
@@ -283,32 +384,18 @@ export default function GameScreen() {
             {rolling ? <Loader2 className="h-5 w-5 animate-spin" /> : <Dices className="h-5 w-5" />}
             Lançar Dado
           </Button>
+        ) : movableTokenIds.length === 0 ? (
+          <p className="rounded-xl bg-white/5 py-3 text-center text-xs text-muted-foreground">
+            Sem jogadas possíveis. A passar...
+          </p>
+        ) : movableTokenIds.length === 1 ? (
+          <p className="rounded-xl bg-gold/10 py-3 text-center text-xs text-gold">
+            🎯 A mover a única peça possível...
+          </p>
         ) : (
-          <div className="space-y-2">
-            <p className="text-center text-xs text-muted-foreground">
-              Tiraste <span className="text-lg font-bold text-gold">{room.diceValue}</span>
-              {room.diceValue === 6 && " — podes tirar uma peça da base!"}
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <Button
-                onClick={() => move("release")}
-                disabled={room.diceValue !== 6 || (me?.tokensAtBase ?? 0) === 0}
-                className="bg-purple text-white hover:bg-purple/80 disabled:opacity-40"
-              >
-                <Footprints className="h-4 w-4" /> Soltar peça
-              </Button>
-              <Button
-                onClick={() => move("advance")}
-                disabled={(me?.position ?? -1) < 0}
-                className="bg-emerald text-black hover:bg-emerald/80 disabled:opacity-40"
-              >
-                <Footprints className="h-4 w-4" /> Avançar
-              </Button>
-            </div>
-            <Button onClick={passTurn} variant="ghost" size="sm" className="w-full text-xs">
-              Passar a vez
-            </Button>
-          </div>
+          <p className="rounded-xl bg-gold/10 py-3 text-center text-xs text-gold">
+            Toca numa peça destacada para mover! ({movableTokenIds.length} opções)
+          </p>
         )}
       </div>
 
@@ -384,6 +471,11 @@ export default function GameScreen() {
   );
 }
 
+function countFinished(tokens: Token[] | undefined): number {
+  if (!tokens) return 0;
+  return tokens.filter((t) => t.progress === 56).length;
+}
+
 function currentTurnName(room: RoomState): string {
   const p = room.players.find((x) => x.socketId === room.currentTurn);
   return p?.username || "—";
@@ -393,7 +485,11 @@ function currentTurnName(room: RoomState): string {
 // Dice
 // =====================================================================
 function Dice({ value, rolling }: { value: number | null; rolling: boolean }) {
-  const display = rolling ? DICE_FACES[Math.floor(Math.random() * 6)] : value ? DICE_FACES[value - 1] : "🎲";
+  const display = rolling
+    ? DICE_FACES[Math.floor(Math.random() * 6)]
+    : value
+    ? DICE_FACES[value - 1]
+    : "🎲";
   return (
     <motion.div
       animate={rolling ? { rotate: [0, 90, 180, 270, 360], scale: [1, 1.15, 1] } : {}}
@@ -409,53 +505,67 @@ function Dice({ value, rolling }: { value: number | null; rolling: boolean }) {
 }
 
 // =====================================================================
-// Ludo board (15x15 grid)
+// Ludo board (15x15 grid) — 4 tokens per player
 // =====================================================================
-function Board({ room, myUserId }: { room: RoomState; myUserId?: string }) {
-  // Build a map of (row,col) -> tokens at that cell
+function Board({
+  room,
+  myUserId,
+  movableTokenIds,
+  isMyTurn,
+  onSelectToken,
+}: {
+  room: RoomState;
+  myUserId?: string;
+  movableTokenIds: number[];
+  isMyTurn: boolean;
+  onSelectToken: (tokenId: number) => void;
+}) {
+  // Map (row,col) -> tokens at that cell
   const cellTokens = useMemo(() => {
-    const map = new Map<string, Player[]>();
+    const map = new Map<string, Array<{ player: Player; token: Token }>>();
     for (const p of room.players) {
-      if (p.position < 0) continue; // in base
-      let coord: [number, number] | null = null;
-      if (p.position < 52) {
-        coord = PATH[p.position];
-      } else if (p.position < 56) {
-        const stretch = HOME_STRETCH[p.color];
-        if (stretch) coord = stretch[Math.min(4, p.position - 52)];
-      } else {
-        coord = [7, 7]; // finished → center
-      }
-      if (coord) {
+      if (!p.tokens) continue;
+      for (const t of p.tokens) {
+        const coord = tokenToCoord(p.color, t.progress);
+        if (!coord) continue;
         const key = `${coord[0]}-${coord[1]}`;
         const arr = map.get(key) || [];
-        arr.push(p);
+        arr.push({ player: p, token: t });
         map.set(key, arr);
       }
     }
     return map;
   }, [room.players]);
 
-  const isBaseCell = (r: number, c: number) => {
-    for (const color of ["red", "green", "yellow", "blue"]) {
-      const corner = COLOR_CORNERS[color];
-      const [sr, sc] = corner.start;
-      const [er, ec] = corner.end;
-      if (color === "blue") {
-        // Blue corner is bottom-left
-        if (r >= 9 && r <= 14 && c >= 0 && c <= 5) return color;
-      } else if (r >= Math.min(sr, er) && r <= Math.max(sr, er) && c >= Math.min(sc, ec) && c <= Math.max(sc, ec)) {
+  // Map of (color,tokenId) -> is movable & is mine
+  const movableSet = useMemo(() => {
+    const s = new Set<string>();
+    if (isMyTurn) {
+      const me = room.players.find((p) => p.userId === myUserId);
+      if (me) {
+        for (const id of movableTokenIds) {
+          s.add(`${me.color}-${id}`);
+        }
+      }
+    }
+    return s;
+  }, [movableTokenIds, isMyTurn, room.players, myUserId]);
+
+  const basePlayerFor = (color: string) => room.players.find((p) => p.color === color);
+
+  const isBaseCell = (r: number, c: number): string | null => {
+    for (const color of COLOR_SLOTS) {
+      const corner = BASE_CORNERS[color];
+      if (r >= corner.r0 && r <= corner.r1 && c >= corner.c0 && c <= corner.c1) {
         return color;
       }
     }
     return null;
   };
 
-  const isPathCell = (r: number, c: number) => {
-    return PATH.some(([pr, pc]) => pr === r && pc === c);
-  };
+  const isPathCell = (r: number, c: number) => PATH.some(([pr, pc]) => pr === r && pc === c);
 
-  const isHomeStretch = (r: number, c: number) => {
+  const isHomeStretch = (r: number, c: number): string | null => {
     for (const color of Object.keys(HOME_STRETCH)) {
       if (HOME_STRETCH[color].some(([hr, hc]) => hr === r && hc === c)) return color;
     }
@@ -464,7 +574,12 @@ function Board({ room, myUserId }: { room: RoomState; myUserId?: string }) {
 
   const isCenter = (r: number, c: number) => r >= 6 && r <= 8 && c >= 6 && c <= 8;
 
-  const basePlayerFor = (color: string) => room.players.find((p) => p.color === color);
+  // Is this a safe-square on the main path?
+  const isSafePathCell = (r: number, c: number) => {
+    const idx = PATH.findIndex(([pr, pc]) => pr === r && pc === c);
+    if (idx < 0) return false;
+    return SAFE_SQUARES.has(idx);
+  };
 
   return (
     <div
@@ -481,9 +596,10 @@ function Board({ room, myUserId }: { room: RoomState; myUserId?: string }) {
           const home = isHomeStretch(r, c);
           const path = isPathCell(r, c);
           const center = isCenter(r, c);
+          const safe = isSafePathCell(r, c);
           const tokens = cellTokens.get(`${r}-${c}`) || [];
 
-          // Inner token area of each base (3x3 in middle of corner)
+          // Inner token area of each base (4 slots)
           const isBaseInner =
             base &&
             ((base === "red" && r >= 1 && r <= 4 && c >= 1 && c <= 4) ||
@@ -503,23 +619,32 @@ function Board({ room, myUserId }: { room: RoomState; myUserId?: string }) {
                 isBaseInner && "ring-1 ring-white/40"
               )}
             >
-              {isBaseInner && base && (
-                <BaseTokens player={basePlayerFor(base)} color={base} />
-              )}
+              {isBaseInner && base && <BaseTokens player={basePlayerFor(base)} color={base} />}
               {center && r === 7 && c === 7 && <span className="text-lg">🏆</span>}
+              {safe && !center && <span className="absolute right-0 top-0 text-[6px] text-white/40">★</span>}
               {tokens.length > 0 && (
                 <div className="absolute inset-0 flex flex-wrap items-center justify-center gap-0.5 p-0.5">
-                  {tokens.map((t, i) => (
-                    <div
-                      key={t.socketId + i}
-                      className={cn(
-                        "ludo-token h-3 w-3 border",
-                        colorClass(t.color),
-                        t.userId === myUserId && "ring-1 ring-gold"
-                      )}
-                      title={t.username}
-                    />
-                  ))}
+                  {tokens.map(({ player, token }, i) => {
+                    const isMovable = movableSet.has(`${player.color}-${token.id}`);
+                    const isMine = player.userId === myUserId;
+                    return (
+                      <button
+                        key={`${player.socketId}-${token.id}-${i}`}
+                        type="button"
+                        disabled={!isMovable}
+                        onClick={() => isMovable && onSelectToken(token.id)}
+                        className={cn(
+                          "ludo-token h-3 w-3 border",
+                          colorClass(player.color),
+                          isMine && "ring-1 ring-gold",
+                          isMovable && "animate-pulse-gold cursor-pointer ring-2 ring-gold",
+                          !isMovable && isMine && "cursor-default"
+                        )}
+                        title={`${player.username} • peça ${token.id + 1}${isMovable ? " (toca para mover)" : ""}`}
+                        aria-label={`${player.username} token ${token.id + 1}`}
+                      />
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -531,6 +656,24 @@ function Board({ room, myUserId }: { room: RoomState; myUserId?: string }) {
 }
 
 function BaseTokens({ player, color }: { player?: Player; color: string }) {
+  const tokens = player?.tokens;
+  // If the new tokens array is available, render each token's state
+  if (tokens && tokens.length > 0) {
+    return (
+      <div className="flex flex-wrap items-center justify-center gap-0.5">
+        {tokens.map((t, i) => (
+          <div
+            key={i}
+            className={cn(
+              "h-2 w-2 rounded-full border border-white/60",
+              t.progress === -1 ? colorClass(color) : "bg-white/10"
+            )}
+          />
+        ))}
+      </div>
+    );
+  }
+  // Fallback: count-based view
   const count = player?.tokensAtBase ?? 0;
   return (
     <div className="flex flex-wrap items-center justify-center gap-0.5">
