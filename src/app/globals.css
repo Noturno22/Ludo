@@ -234,11 +234,32 @@
   }
   .nice-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255, 215, 0, 0.5); }
 
-  /* Ludo board cell colors */
-  .ludo-red { background: linear-gradient(135deg, #EF4444, #DC2626); }
-  .ludo-green { background: linear-gradient(135deg, #22C55E, #16A34A); }
-  .ludo-yellow { background: linear-gradient(135deg, #FACC15, #EAB308); }
-  .ludo-blue { background: linear-gradient(135deg, #3B82F6, #2563EB); }
+  /* Ludo board cell colors — Angolan reference palette */
+  .ludo-red { background: linear-gradient(135deg, #DC2626, #B71C1C); }
+  .ludo-green { background: linear-gradient(135deg, #16A34A, #15803D); }
+  .ludo-yellow { background: linear-gradient(135deg, #F59E0B, #D97706); }
+  .ludo-blue { background: linear-gradient(135deg, #2563EB, #1D4ED8); }
+
+  /* Player color glows (box-shadow) */
+  .glow-red { box-shadow: 0 0 14px rgba(220,38,38,0.55), 0 0 28px rgba(220,38,38,0.25); }
+  .glow-green { box-shadow: 0 0 14px rgba(34,197,94,0.5), 0 0 28px rgba(34,197,94,0.22); }
+  .glow-yellow { box-shadow: 0 0 14px rgba(245,158,11,0.5), 0 0 28px rgba(245,158,11,0.22); }
+  .glow-blue { box-shadow: 0 0 14px rgba(59,130,246,0.5), 0 0 28px rgba(59,130,246,0.22); }
+  .glow-purple-radial { box-shadow: 0 0 24px rgba(124,58,237,0.45), 0 0 48px rgba(124,58,237,0.2); }
+
+  /* Board cell (cream path) */
+  .board-cell {
+    background: #F0E9D8;
+    color: #1F2937;
+  }
+
+  /* Near-black game background with purple nebula glow */
+  .game-bg {
+    background: #050507;
+    background-image:
+      radial-gradient(ellipse at top left, rgba(124,58,237,0.10), transparent 50%),
+      radial-gradient(ellipse at bottom right, rgba(124,58,237,0.08), transparent 50%);
+  }
 
   /* Animated dice */
   @keyframes dice-roll {

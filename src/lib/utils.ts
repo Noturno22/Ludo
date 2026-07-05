@@ -44,6 +44,38 @@ export function colorClass(color: string): string {
   }
 }
 
+/** Player color → glow box-shadow class. */
+export function glowClass(color: string): string {
+  switch (color) {
+    case "red":
+      return "glow-red";
+    case "green":
+      return "glow-green";
+    case "yellow":
+      return "glow-yellow";
+    case "blue":
+      return "glow-blue";
+    default:
+      return "";
+  }
+}
+
+/** Player color → solid hex (for inline styles / SVG). */
+export function colorHex(color: string): string {
+  switch (color) {
+    case "red":
+      return "#DC2626";
+    case "green":
+      return "#16A34A";
+    case "yellow":
+      return "#D97706";
+    case "blue":
+      return "#2563EB";
+    default:
+      return "#6A0DAD";
+  }
+}
+
 /** Player color → text helper. */
 export function colorText(color: string): string {
   switch (color) {

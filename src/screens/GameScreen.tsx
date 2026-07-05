@@ -11,6 +11,12 @@ import {
   Dices,
   LogOut,
   Crown,
+  Info,
+  MoreVertical,
+  BookOpen,
+  UserPlus,
+  Settings,
+  Shield,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -29,7 +35,7 @@ import {
   tokenToCoord,
   type Token,
 } from "@/lib/ludo";
-import { cn, colorClass, formatKz } from "@/lib/utils";
+import { cn, colorClass, glowClass, colorHex, formatKz } from "@/lib/utils";
 import { playDiceRoll, playDiceLand, playMove, playCapture, playWin, playLose, playTurnStart } from "@/lib/sounds";
 import type { WalletInfo } from "@/lib/types";
 
@@ -142,6 +148,9 @@ export default function GameScreen() {
   const [captureExplosions, setCaptureExplosions] = useState<CaptureExplosion[]>([]);
   const [capturedTokens, setCapturedTokens] = useState<CapturedToken[]>([]);
   const [animatingToken, setAnimatingToken] = useState<{ socketId: string; tokenId: number } | null>(null);
+  const [reactionCounts, setReactionCounts] = useState<Record<string, number>>({});
+  const [currentRound] = useState(1);
+  const [totalRounds] = useState(10);
   const socketRef = useRef<ReturnType<typeof getSocket> | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   // Track which tokens are off-base so we can detect captures
@@ -365,6 +374,7 @@ export default function GameScreen() {
       const id = Math.random().toString(36).slice(2, 10);
       const x = 10 + Math.random() * 80;
       setReactions((cur) => [...cur, { id, emoji: r.emoji, username: r.username, x }]);
+      setReactionCounts((cur) => ({ ...cur, [r.emoji]: (cur[r.emoji] || 0) + 1 }));
       setTimeout(() => {
         setReactions((cur) => cur.filter((rr) => rr.id !== id));
       }, 2200);
@@ -428,6 +438,7 @@ export default function GameScreen() {
   const me = room?.players.find((p) => p.userId === user?.id);
   const isMyTurn = !!room && !!me && room.currentTurn === me.socketId;
   const movableTokenIds: number[] = room?.movableTokenIds ?? [];
+  const canRoll = isMyTurn && !rolling && !room?.diceRolled;
 
   function rollDice() {
     if (!isMyTurn || rolling || room?.diceRolled) return;
@@ -470,27 +481,39 @@ export default function GameScreen() {
   }
 
   return (
-    <div className="relative min-h-screen px-3 py-3">
+    <div className="game-bg relative min-h-screen px-3 pb-20 pt-3">
+      {/* Header — back | room code + info | prize | chat + menu */}
       <header className="flex items-center justify-between gap-2">
-        <button onClick={leaveGame} className="rounded-full p-1.5 hover:bg-white/5">
+        <button onClick={leaveGame} className="rounded-full p-1.5 text-white/80 hover:bg-white/10 hover:text-white">
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <div className="text-center">
-          <p className="text-sm font-bold">
-            {room.name}
+        <div className="flex flex-col items-center">
+          <div className="flex items-center gap-1.5">
+            <span className="text-sm font-bold text-white">Sala {room.name.replace("Sala ", "").slice(0, 8)}</span>
+            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white/10 text-[9px] font-bold text-white/70">
+              i
+            </span>
             {demoBadge && (
-              <span className="ml-2 rounded-full bg-purple/30 px-2 py-0.5 align-middle text-[9px] font-bold text-purple-foreground">
+              <span className="rounded-full bg-purple/30 px-1.5 py-0.5 text-[8px] font-bold text-purple-foreground">
                 DEMO
               </span>
             )}
-          </p>
-          <p className="text-[10px] text-muted-foreground">
-            Prémio: <span className="font-bold text-emerald">{formatKz(room.prizePool)}</span>
+          </div>
+          <p className="text-[10px] text-white/50">
+            Prémio: <span className="font-bold text-emerald-400">{formatKz(room.prizePool)}</span>
           </p>
         </div>
-        <Button size="icon" variant="ghost" onClick={() => setShowChat((v) => !v)}>
-          <MessageSquare className="h-5 w-5" />
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setShowChat((v) => !v)}
+            className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/8 text-white/80 hover:bg-white/15"
+          >
+            <MessageSquare className="h-4 w-4" />
+          </button>
+          <button className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/8 text-white/80 hover:bg-white/15">
+            <MoreVertical className="h-4 w-4" />
+          </button>
+        </div>
       </header>
 
       {/* Turn change banner */}
@@ -536,41 +559,57 @@ export default function GameScreen() {
         </AnimatePresence>
       </div>
 
-      {/* Players row */}
-      <div className="mt-2 grid grid-cols-4 gap-2">
+      {/* Players row — 4 slots with color glow, crown for host, empty = purple + */}
+      <div className="mt-3 grid grid-cols-4 gap-2">
         {room.players.map((p) => {
           const active = room.currentTurn === p.socketId;
+          const finished = p.tokensFinished ?? countFinished(p.tokens);
           return (
             <div
               key={p.socketId}
               className={cn(
-                "rounded-xl border-2 p-2 text-center transition-all",
-                active ? "border-gold glow-gold" : "border-white/5",
-                colorClass(p.color),
-                p.userId === user?.id && "ring-2 ring-gold/40"
+                "relative rounded-2xl border bg-black/40 p-2 text-center backdrop-blur-sm transition-all",
+                active ? cn("border-white/30", glowClass(p.color)) : "border-white/8",
               )}
             >
-              <div className="flex items-center justify-center gap-1">
-                <div className="relative">
-                  <Avatar className="h-6 w-6 border border-white/40 bg-black/30">
-                    <AvatarFallback className="text-[10px]">{p.avatar}</AvatarFallback>
+              {/* Color accent bar on top */}
+              <div
+                className="absolute inset-x-2 top-0 h-0.5 rounded-full"
+                style={{ background: colorHex(p.color), opacity: active ? 1 : 0.5 }}
+              />
+              {/* Crown for host */}
+              {p.isHost && (
+                <Crown
+                  className="absolute -top-1.5 -left-1 z-10 h-4 w-4 drop-shadow-[0_0_3px_rgba(0,0,0,0.8)]"
+                  style={{ color: "#FBBF24" }}
+                />
+              )}
+              {/* Avatar with colored ring */}
+              <div className="relative mx-auto w-fit">
+                <div
+                  className="rounded-full p-[2px]"
+                  style={{ background: active ? colorHex(p.color) : `${colorHex(p.color)}55` }}
+                >
+                  <Avatar className="h-7 w-7 border border-black/30 bg-black/40">
+                    <AvatarFallback className="text-[11px]">{p.avatar}</AvatarFallback>
                   </Avatar>
-                  <span className="online-dot online-dot-sm" />
                 </div>
-                {p.isHost && <Crown className="h-3 w-3 text-gold" />}
+                <span className="online-dot online-dot-sm" />
               </div>
-              <p className="mt-1 truncate text-[10px] font-bold text-white">{p.username}</p>
-              <p className="text-[9px] text-white/80">🏁 {p.tokensFinished ?? countFinished(p.tokens)}/4</p>
+              <p className="mt-1 truncate text-[9px] font-bold text-white">{p.username}</p>
+              <p className="text-[8px] text-white/60">🏁 {finished}/4</p>
             </div>
           );
         })}
         {Array.from({ length: Math.max(0, room.maxPlayers - room.players.length) }).map((_, i) => (
           <div
             key={`empty-${i}`}
-            className="rounded-xl border-2 border-dashed border-white/10 p-2 text-center text-[10px] text-muted-foreground"
+            className="rounded-2xl border border-purple-500/20 bg-black/30 p-2 text-center"
           >
-            <div className="mx-auto my-1 h-6 w-6 rounded-full bg-white/5" />
-            À espera...
+            <div className="mx-auto flex h-7 w-7 items-center justify-center rounded-full bg-purple-600/30 ring-1 ring-purple-400/40">
+              <span className="text-sm font-bold text-purple-300">+</span>
+            </div>
+            <p className="mt-1 text-[9px] text-white/40">À espera...</p>
           </div>
         ))}
       </div>
@@ -622,76 +661,173 @@ export default function GameScreen() {
         />
       </div>
 
-      {/* Turn + dice controls */}
-      <div className="glass mt-4 rounded-2xl p-4">
+      {/* Turn + dice + reactions — Angolan reference layout */}
+      <div className="mt-4 rounded-2xl border border-white/8 bg-black/40 p-3 backdrop-blur-sm">
         {/* Turn timer bar */}
         {room.status === "PLAYING" && (
           <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-white/5">
             <div
               className={cn(
                 "h-full rounded-full transition-all",
-                turnRemaining <= 5 ? "bg-red-500" : turnRemaining <= 10 ? "bg-amber-400" : "bg-gold"
+                turnRemaining <= 5 ? "bg-red-500" : turnRemaining <= 10 ? "bg-amber-400" : "bg-amber-500"
               )}
               style={{ width: `${Math.max(0, Math.min(100, (turnRemaining / 30) * 100))}%` }}
             />
           </div>
         )}
 
-        <div className="mb-3 flex items-center justify-between">
-          <div>
-            <p className="text-xs text-muted-foreground">Vez de</p>
-            <p className={cn("text-sm font-bold", isMyTurn ? "text-gold" : "")}>
-              {isMyTurn ? "TU!" : currentTurnName(room)}
-            </p>
+        <div className="flex items-center justify-between gap-3">
+          {/* Left: current player avatar + "Vez de" + name */}
+          <div className="flex items-center gap-2">
+            {(() => {
+              const turnPlayer = room.players.find((p) => p.socketId === room.currentTurn);
+              if (!turnPlayer) return <div className="h-10 w-10" />;
+              return (
+                <div className="relative">
+                  <div
+                    className="rounded-full p-[2px]"
+                    style={{ background: colorHex(turnPlayer.color) }}
+                  >
+                    <Avatar className="h-9 w-9 border border-black/30 bg-black/40">
+                      <AvatarFallback className="text-xs">{turnPlayer.avatar}</AvatarFallback>
+                    </Avatar>
+                  </div>
+                  {turnPlayer.isHost && (
+                    <Crown className="absolute -top-1 -left-1 h-3.5 w-3.5" style={{ color: "#FBBF24" }} />
+                  )}
+                </div>
+              );
+            })()}
+            <div>
+              <p className="text-[10px] text-white/50">Vez de</p>
+              <p className="text-sm font-bold" style={{ color: "#D97706" }}>
+                {isMyTurn ? "TU!" : currentTurnName(room)}
+              </p>
+              <p className="text-[9px] text-emerald-400">Boa sorte! 🍀</p>
+            </div>
           </div>
-          <Dice value={room.diceValue} rolling={rolling} history={rollHistory} sparkles={showSparkles} />
+
+          {/* Center: 3D dice on purple radial glow */}
+          <div className="relative flex flex-col items-center">
+            <div
+              className="absolute inset-0 -m-4 rounded-full"
+              style={{
+                background: "radial-gradient(circle, rgba(124,58,237,0.45) 0%, transparent 70%)",
+              }}
+            />
+            <div className="relative">
+              <Dice value={room.diceValue} rolling={rolling} history={rollHistory} sparkles={showSparkles} />
+            </div>
+          </div>
+
+          {/* Right: "Rolagem" label + value badge + extras button */}
+          <div className="flex flex-col items-center gap-1.5">
+            <div className="text-center">
+              <p className="text-[9px] text-white/50">Rolagem</p>
+              {room.diceValue ? (
+                <div className="mx-auto flex h-7 w-7 items-center justify-center rounded-full bg-purple-600/40 text-sm font-bold text-white ring-1 ring-purple-400/50">
+                  {room.diceValue}
+                </div>
+              ) : (
+                <div className="mx-auto flex h-7 w-7 items-center justify-center rounded-full bg-white/5 text-xs text-white/30">
+                  —
+                </div>
+              )}
+            </div>
+            <button
+              onClick={rollDice}
+              disabled={!canRoll}
+              className="rounded-full bg-purple-600/40 px-2.5 py-1 text-[9px] font-bold text-white ring-1 ring-purple-400/50 transition hover:bg-purple-600/60 disabled:opacity-40"
+            >
+              🎲 Rolagens extras!
+            </button>
+          </div>
         </div>
 
-        {room.status !== "PLAYING" ? (
-          <p className="rounded-xl bg-white/5 py-3 text-center text-xs text-muted-foreground">
-            {room.status === "COUNTDOWN" ? "A iniciar..." : room.status === "FINISHED" ? "Jogo terminado" : "À espera de jogadores..."}
-          </p>
-        ) : !isMyTurn ? (
-          <p className="rounded-xl bg-white/5 py-3 text-center text-xs text-muted-foreground">
-            À espera da jogada do adversário...
-          </p>
-        ) : !room.diceRolled ? (
-          <Button
-            onClick={rollDice}
-            disabled={rolling}
-            className="glow-gold h-12 w-full rounded-xl bg-gradient-to-r from-gold to-amber-500 text-base font-bold text-black"
-          >
-            {rolling ? <Loader2 className="h-5 w-5 animate-spin" /> : <Dices className="h-5 w-5" />}
-            Lançar Dado
-          </Button>
-        ) : movableTokenIds.length === 0 ? (
-          <p className="rounded-xl bg-white/5 py-3 text-center text-xs text-muted-foreground">
-            Sem jogadas possíveis. A passar...
-          </p>
-        ) : movableTokenIds.length === 1 ? (
-          <p className="rounded-xl bg-gold/10 py-3 text-center text-xs text-gold">
-            🎯 A mover a única peça possível...
-          </p>
-        ) : (
-          <p className="rounded-xl bg-gold/10 py-3 text-center text-xs text-gold">
-            Toca numa peça destacada para mover! ({movableTokenIds.length} opções)
-          </p>
-        )}
+        {/* Reactions grid 2×3 with counts */}
+        <div className="mt-3 grid grid-cols-6 gap-1.5">
+          {REACTION_EMOJIS.map((emoji, idx) => {
+            const count = reactionCounts[emoji] || 0;
+            return (
+              <button
+                key={emoji}
+                onClick={() => sendReaction(emoji)}
+                className="card-press relative flex flex-col items-center rounded-xl bg-white/5 py-1.5 transition hover:bg-white/10"
+                aria-label={`Reagir com ${emoji}`}
+              >
+                <span className="text-lg leading-none">{emoji}</span>
+                {count > 0 && (
+                  <span className="mt-0.5 text-[8px] font-bold text-white/70">{count}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Action status / roll button */}
+        <div className="mt-3">
+          {room.status !== "PLAYING" ? (
+            <p className="rounded-xl bg-white/5 py-3 text-center text-xs text-white/50">
+              {room.status === "COUNTDOWN" ? "A iniciar..." : room.status === "FINISHED" ? "Jogo terminado" : "À espera de jogadores..."}
+            </p>
+          ) : !isMyTurn ? (
+            <p className="rounded-xl bg-white/5 py-3 text-center text-xs text-white/50">
+              À espera da jogada de {currentTurnName(room)}...
+            </p>
+          ) : !room.diceRolled ? (
+            <Button
+              onClick={rollDice}
+              disabled={rolling}
+              className="h-12 w-full rounded-xl bg-gradient-to-r from-purple-600 to-purple-700 text-sm font-bold text-white shadow-[0_0_20px_rgba(124,58,237,0.5)] hover:from-purple-500 hover:to-purple-600"
+            >
+              {rolling ? <Loader2 className="h-5 w-5 animate-spin" /> : <Dices className="h-5 w-5" />}
+              Lançar Dado
+            </Button>
+          ) : movableTokenIds.length === 0 ? (
+            <p className="rounded-xl bg-white/5 py-3 text-center text-xs text-white/50">
+              Sem jogadas possíveis. A passar...
+            </p>
+          ) : movableTokenIds.length === 1 ? (
+            <p className="rounded-xl bg-amber-500/10 py-3 text-center text-xs font-semibold text-amber-400">
+              🎯 A mover a única peça possível...
+            </p>
+          ) : (
+            <p className="rounded-xl bg-amber-500/10 py-3 text-center text-xs font-semibold text-amber-400">
+              Toca numa peça destacada para mover! ({movableTokenIds.length} opções)
+            </p>
+          )}
+        </div>
       </div>
 
-      {/* Reaction bar */}
-      <div className="no-scrollbar mt-3 flex items-center justify-between gap-1 overflow-x-auto rounded-2xl bg-white/[0.03] p-2">
-        {REACTION_EMOJIS.map((emoji) => (
-          <button
-            key={emoji}
-            onClick={() => sendReaction(emoji)}
-            className="card-press flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/5 text-2xl transition-transform hover:scale-110 hover:bg-white/10"
-            aria-label={`Reagir com ${emoji}`}
-          >
-            {emoji}
-          </button>
-        ))}
-      </div>
+      {/* Bottom navigation — 5 items with central timer+round */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-[440px] items-center justify-around rounded-t-2xl border-t border-white/8 bg-black/70 px-2 py-2 backdrop-blur-lg">
+        <button className="flex flex-col items-center gap-0.5 text-white/60 hover:text-white">
+          <BookOpen className="h-5 w-5" />
+          <span className="text-[8px] font-medium">Regras</span>
+        </button>
+        <button onClick={leaveGame} className="flex flex-col items-center gap-0.5 text-white/60 hover:text-white">
+          <LogOut className="h-5 w-5" />
+          <span className="text-[8px] font-medium">Sair</span>
+        </button>
+        {/* Central elevated item — shield + timer + round */}
+        <div className="flex flex-col items-center -mt-4">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-purple-600 to-purple-800 shadow-[0_0_16px_rgba(124,58,237,0.6)] ring-2 ring-purple-400/40">
+            <Shield className="h-5 w-5 text-white" />
+          </div>
+          <span className="mt-0.5 text-[10px] font-bold text-amber-400">
+            {Math.floor(turnRemaining / 60).toString().padStart(2, "0")}:{(turnRemaining % 60).toString().padStart(2, "0")}
+          </span>
+          <span className="text-[7px] text-white/50">Rodada {currentRound}/{totalRounds}</span>
+        </div>
+        <button className="flex flex-col items-center gap-0.5 text-white/60 hover:text-white">
+          <UserPlus className="h-5 w-5" />
+          <span className="text-[8px] font-medium">Convidar</span>
+        </button>
+        <button className="flex flex-col items-center gap-0.5 text-white/60 hover:text-white">
+          <Settings className="h-5 w-5" />
+          <span className="text-[8px] font-medium">Config.</span>
+        </button>
+      </nav>
 
       {/* Chat drawer */}
       <AnimatePresence>
@@ -1114,11 +1250,12 @@ function Board({
 
   return (
     <div
-      className="relative grid gap-px rounded-2xl bg-white/10 p-1 ring-1 ring-white/10"
+      className="relative grid gap-px rounded-3xl bg-black/60 p-1.5 ring-1 ring-white/15"
       style={{
         gridTemplateColumns: "repeat(15, 1fr)",
         width: "min(92vw, 380px)",
         aspectRatio: "1 / 1",
+        boxShadow: "0 0 40px rgba(124,58,237,0.15), inset 0 0 20px rgba(0,0,0,0.5)",
       }}
     >
       {Array.from({ length: 15 }).map((_, r) =>
@@ -1148,26 +1285,31 @@ function Board({
               key={`${r}-${c}`}
               className={cn(
                 "relative flex items-center justify-center text-[8px]",
-                base && cn(colorClass(base), "opacity-90"),
-                home &&
-                  cn(
-                    colorClass(home),
-                    "before:absolute before:inset-0 before:bg-gradient-to-br before:from-black/30 before:to-transparent before:content-['']",
-                  ),
-                path && !base && !home && "bg-white/10",
-                center && "bg-gradient-to-br from-purple/50 via-purple/30 to-gold/30",
-                isBaseInner && "ring-1 ring-white/40"
+                base && cn(colorClass(base)),
+                home && cn(colorClass(home), "opacity-75"),
+                path && !base && !home && "board-cell",
+                center && "bg-gradient-to-br from-purple/40 via-purple/20 to-amber-900/30",
+                isBaseInner && "ring-1 ring-white/30"
               )}
             >
               {isBaseInner && base && <BaseTokens player={basePlayerFor(base)} color={base} />}
               {center && r === 7 && c === 7 && (
-                <motion.span
-                  animate={{ rotate: [0, 8, -8, 0] }}
-                  transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
-                  className="relative z-10 text-2xl drop-shadow-[0_0_8px_rgba(255,215,0,0.6)]"
-                >
-                  🏆
-                </motion.span>
+                <>
+                  {/* 4 colored triangles in pinwheel converging to center */}
+                  <svg viewBox="0 0 100 100" className="absolute inset-0 h-full w-full" preserveAspectRatio="none">
+                    <polygon points="0,0 100,0 50,50" fill="#DC2626" opacity="0.85" />
+                    <polygon points="100,0 100,100 50,50" fill="#16A34A" opacity="0.85" />
+                    <polygon points="100,100 0,100 50,50" fill="#D97706" opacity="0.85" />
+                    <polygon points="0,100 0,0 50,50" fill="#2563EB" opacity="0.85" />
+                  </svg>
+                  <motion.span
+                    animate={{ rotate: [0, 8, -8, 0], scale: [1, 1.1, 1] }}
+                    transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
+                    className="relative z-10 text-xl drop-shadow-[0_0_10px_rgba(255,215,0,0.9)]"
+                  >
+                    🏆
+                  </motion.span>
+                </>
               )}
               {safe && !center && (
                 <span className="absolute right-0 top-0 text-[10px] leading-none text-gold/80 drop-shadow-[0_0_2px_rgba(0,0,0,0.8)]">
@@ -1341,32 +1483,51 @@ function Board({
 
 function BaseTokens({ player, color }: { player?: Player; color: string }) {
   const tokens = player?.tokens;
+  const hex = colorHex(color);
   if (tokens && tokens.length > 0) {
     return (
-      <div className="flex flex-wrap items-center justify-center gap-0.5">
+      <div className="grid grid-cols-2 gap-1">
         {tokens.map((t, i) => (
           <div
             key={i}
             className={cn(
-              "h-2 w-2 rounded-full border border-white/60",
+              "relative h-3 w-3 rounded-full border border-white/70 shadow-md",
               t.progress === -1 ? colorClass(color) : "bg-white/10"
             )}
-          />
+            style={t.progress === -1 ? {
+              boxShadow: `0 2px 4px rgba(0,0,0,0.5), inset 0 1px 1px rgba(255,255,255,0.4), 0 0 6px ${hex}88`,
+            } : undefined}
+          >
+            {t.progress === -1 && (
+              <span className="absolute inset-0 rounded-full" style={{
+                background: "linear-gradient(135deg, rgba(255,255,255,0.4), transparent 60%)",
+              }} />
+            )}
+          </div>
         ))}
       </div>
     );
   }
   const count = player?.tokensAtBase ?? 0;
   return (
-    <div className="flex flex-wrap items-center justify-center gap-0.5">
+    <div className="grid grid-cols-2 gap-1">
       {Array.from({ length: 4 }).map((_, i) => (
         <div
           key={i}
           className={cn(
-            "h-2 w-2 rounded-full border border-white/60",
+            "relative h-3 w-3 rounded-full border border-white/70 shadow-md",
             i < count ? colorClass(color) : "bg-white/10"
           )}
-        />
+          style={i < count ? {
+            boxShadow: `0 2px 4px rgba(0,0,0,0.5), inset 0 1px 1px rgba(255,255,255,0.4), 0 0 6px ${hex}88`,
+          } : undefined}
+        >
+          {i < count && (
+            <span className="absolute inset-0 rounded-full" style={{
+              background: "linear-gradient(135deg, rgba(255,255,255,0.4), transparent 60%)",
+            }} />
+          )}
+        </div>
       ))}
     </div>
   );

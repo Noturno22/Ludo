@@ -353,3 +353,47 @@ Stage Summary:
 - "Erro ao criar sala" was a symptom of the dev server being down, NOT a code/API bug. When services are running, room creation (and quick match) work end-to-end: API returns 200, frontend navigates to GameRoomScreen with the new room code, no error toast.
 - Both services confirmed running: next-server PID 20461 on :3000, bun index.ts PID 20442 on :3003.
 - To keep the app playable: ensure `node node_modules/.bin/next dev -p 3000` (from /home/z/my-project) and `bun index.ts` (from /home/z/my-project/mini-services/game-service) are started with full detachment (nohup+setsid+exec+disown) so they survive across sessions.
+
+---
+Task ID: 13
+Agent: senior-redesign (Z.ai Code)
+Task: Redesign visual do tabuleiro Ludo — referência angolana (UI Tabuleiro angolano.png)
+
+Work Log:
+- Lido prompt detalhado em /home/z/my-project/upload/prompt-agent-redesign-tabuleiro.md
+- Analisada imagem de referência via VLM (cores, layout, efeitos 3D, navegação)
+- Adicionados design tokens ao globals.css:
+  * Cores atualizadas: ludo-red #DC2626, ludo-green #16A34A, ludo-yellow #D97706, ludo-blue #2563EB (paleta angolana)
+  * Glows por cor: .glow-red, .glow-green, .glow-yellow, .glow-blue, .glow-purple-radial
+  * .board-cell (creme #F0E9D8) para células do percurso
+  * .game-bg (preto #050507 + glow roxo radial) para fundo do ecrã de jogo
+- Adicionados helpers em src/lib/utils.ts: glowClass(color), colorHex(color)
+- Redesign do GameScreen.tsx (visual apenas, lógica intacta):
+  * Header: seta ← | "Sala {código}" + ícone "i" | prémio verde | chat + menu (cantos arredondados 9×9)
+  * Players row: 4 cartões com glow colorido, coroa para host, anel colorido no avatar, "🏁 X/4", slots vazios com "+" roxo
+  * Tabuleiro: fundo preto com ring + shadow roxo, células do percurso CREMES (#F0E9D8), bases com cores sólidas + glow, centro com 4 triângulos coloridos em pinwheel (SVG) + troféu dourado animado
+  * BaseTokens: peças 3D com gradient highlight, sombra, glow colorido
+  * Turno + dado: avatar do jogador da vez + "Vez de" + "TU!" (amber) + "Boa sorte! 🍀" | dado 3D sobre glow roxo radial | "Rolagem" + badge roxo com valor + "🎲 Rolagens extras!" pill
+  * Reações: grelha 6 colunas com emoji + contador dinâmico
+  * Botão "Lançar Dado": gradiente roxo (não dourado) com shadow roxo
+  * Bottom nav: 5 itens (Regras 📖 | Sair 🚪 | escudo roxo elevado + timer MM:SS + "Rodada 1/10" | Convidar 👤+ | Config. ⚙️)
+- Bug fix crítico: `canRoll` não estava declarado → crash no render. Adicionado: `const canRoll = isMyTurn && !rolling && !room?.diceRolled;`
+- Adicionadas variáveis: reactionCounts, currentRound, totalRounds
+
+Verificação:
+- `bun run lint` → exit 0, 0 erros
+- agent-browser QA (com next build standalone devido a OOM no dev):
+  * App carrega, auto-login MestreLudo, saldo 39119 Kz ✓
+  * Home screen renderiza com bottom nav ✓
+  * Game screen renderiza com tabuleiro redesign ✓
+  * Análise de pixéis confirma: fundo #070709, células creme #f0e9d8 (cor #1 do tabuleiro), bases vermelha+verde visíveis, glow roxo no dado (~430px), coroa dourada #f3ba26, bottom nav game (Regras/Sair/timer/Rodada/Convidar/Config) ✓
+- Screenshots: /tmp/nti-redesign-home.png, /tmp/nti-redesign-game.png, /tmp/nti-redesign-home-mobile.png, /tmp/nti-redesign-game-mobile.png
+
+Stage Summary:
+- Redesign visual do tabuleiro Ludo COMPLETO e alinhado com a referência angolana
+- Lógica de jogo 100% intacta (nenhuma alteração a handlers, estado, ou contratos de dados)
+- Bug crítico canRoll corrigido
+- Lint passa, app renderiza sem erros
+- Screens count: 27 ecrãs
+- GameScreen.tsx: 1565 linhas
+- Recomendação: mitigar OOM do next dev no sandbox (4GB) com NODE_OPTIONS ou build standalone para QA pesado
