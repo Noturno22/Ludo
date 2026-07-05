@@ -1285,14 +1285,14 @@ function Board({
               key={`${r}-${c}`}
               className={cn(
                 "relative flex items-center justify-center text-[8px]",
-                base && cn(colorClass(base)),
+                base && !isBaseInner && cn(colorClass(base), "opacity-40"),
+                base && isBaseInner && cn(colorClass(base)),
                 home && cn(colorClass(home), "opacity-75"),
                 path && !base && !home && "board-cell",
                 center && "bg-gradient-to-br from-purple/40 via-purple/20 to-amber-900/30",
-                isBaseInner && "ring-1 ring-white/30"
+                isBaseInner && "ring-1 ring-white/20"
               )}
             >
-              {isBaseInner && base && <BaseTokens player={basePlayerFor(base)} color={base} />}
               {center && r === 7 && c === 7 && (
                 <>
                   {/* 4 colored triangles in pinwheel converging to center */}
@@ -1364,15 +1364,27 @@ function Board({
                         animate={isAnimating ? { scale: [1, 1.4, 1], y: [0, -3, 0] } : { scale: 1, y: 0 }}
                         transition={{ duration: 0.6, ease: "easeInOut" }}
                         className={cn(
-                          "ludo-token h-3 w-3 border",
+                          "relative rounded-full border-2 border-white/80",
                           colorClass(player.color),
-                          isMine && "ring-1 ring-gold",
-                          isMovable && "animate-pulse-gold cursor-pointer ring-2 ring-gold",
+                          isMine && "ring-1 ring-amber-400/50",
+                          isMovable && "animate-pulse-gold cursor-pointer ring-2 ring-amber-400 z-20",
                           !isMovable && isMine && "cursor-default"
                         )}
+                        style={{
+                          width: "70%",
+                          height: "70%",
+                          maxWidth: "16px",
+                          maxHeight: "16px",
+                          boxShadow: `0 2px 5px rgba(0,0,0,0.6), inset 0 1px 2px rgba(255,255,255,0.5), 0 0 8px ${colorHex(player.color)}99`,
+                        }}
                         title={`${player.username} • peça ${token.id + 1}${isMovable ? " (toca para mover)" : ""}`}
                         aria-label={`${player.username} token ${token.id + 1}`}
-                      />
+                      >
+                        <span
+                          className="pointer-events-none absolute inset-0 rounded-full"
+                          style={{ background: "linear-gradient(135deg, rgba(255,255,255,0.45), transparent 55%)" }}
+                        />
+                      </motion.button>
                     );
                   })}
                 </div>
@@ -1381,6 +1393,55 @@ function Board({
           );
         })
       )}
+
+      {/* Base tokens overlay — exactly 4 pawns per base, tappable when movable.
+          tokenToCoord returns null for progress===-1, so these aren't in cellTokens.
+          Rendered ONCE per color (not per cell) to avoid the 64-circle overlap bug. */}
+      {COLOR_SLOTS.map((color) => {
+        const player = basePlayerFor(color);
+        if (!player) return null;
+        const slots = BASE_TOKEN_SLOTS[color];
+        return player.tokens.map((token, i) => {
+          const slot = slots[token.id] || slots[i];
+          if (!slot) return null;
+          const [sRow, sCol] = slot;
+          const isMovable = movableSet.has(`${color}-${token.id}`);
+          const inBase = token.progress === -1;
+          return (
+            <motion.button
+              key={`base-${color}-${token.id}`}
+              type="button"
+              disabled={!isMovable}
+              onClick={() => isMovable && onSelectToken(token.id)}
+              initial={{ scale: 0 }}
+              animate={{ scale: 1 }}
+              transition={{ type: "spring", stiffness: 260, damping: 20 }}
+              className={cn(
+                "absolute flex items-center justify-center rounded-full border-2 border-white/80 shadow-lg",
+                colorClass(color),
+                isMovable && "cursor-pointer ring-2 ring-amber-400 animate-pulse-gold z-20",
+                !isMovable && "cursor-default",
+                !inBase && "opacity-25"
+              )}
+              style={{
+                left: `${((sCol + 0.5) / 15) * 100}%`,
+                top: `${((sRow + 0.5) / 15) * 100}%`,
+                width: "5.5%",
+                height: "5.5%",
+                transform: "translate(-50%, -50%)",
+                boxShadow: `0 2px 5px rgba(0,0,0,0.6), inset 0 1px 2px rgba(255,255,255,0.5), 0 0 8px ${colorHex(color)}99`,
+              }}
+              title={`${player.username} • peça ${token.id + 1}${isMovable ? " (toca para mover)" : ""}`}
+              aria-label={`${player.username} token ${token.id + 1} na base`}
+            >
+              <span
+                className="pointer-events-none absolute inset-0 rounded-full"
+                style={{ background: "linear-gradient(135deg, rgba(255,255,255,0.45), transparent 55%)" }}
+              />
+            </motion.button>
+          );
+        });
+      })}
 
       {/* Token movement trail — gold dots that fade out, positioned over the board */}
       <AnimatePresence>
@@ -1477,58 +1538,6 @@ function Board({
           </motion.div>
         ))}
       </AnimatePresence>
-    </div>
-  );
-}
-
-function BaseTokens({ player, color }: { player?: Player; color: string }) {
-  const tokens = player?.tokens;
-  const hex = colorHex(color);
-  if (tokens && tokens.length > 0) {
-    return (
-      <div className="grid grid-cols-2 gap-1">
-        {tokens.map((t, i) => (
-          <div
-            key={i}
-            className={cn(
-              "relative h-3 w-3 rounded-full border border-white/70 shadow-md",
-              t.progress === -1 ? colorClass(color) : "bg-white/10"
-            )}
-            style={t.progress === -1 ? {
-              boxShadow: `0 2px 4px rgba(0,0,0,0.5), inset 0 1px 1px rgba(255,255,255,0.4), 0 0 6px ${hex}88`,
-            } : undefined}
-          >
-            {t.progress === -1 && (
-              <span className="absolute inset-0 rounded-full" style={{
-                background: "linear-gradient(135deg, rgba(255,255,255,0.4), transparent 60%)",
-              }} />
-            )}
-          </div>
-        ))}
-      </div>
-    );
-  }
-  const count = player?.tokensAtBase ?? 0;
-  return (
-    <div className="grid grid-cols-2 gap-1">
-      {Array.from({ length: 4 }).map((_, i) => (
-        <div
-          key={i}
-          className={cn(
-            "relative h-3 w-3 rounded-full border border-white/70 shadow-md",
-            i < count ? colorClass(color) : "bg-white/10"
-          )}
-          style={i < count ? {
-            boxShadow: `0 2px 4px rgba(0,0,0,0.5), inset 0 1px 1px rgba(255,255,255,0.4), 0 0 6px ${hex}88`,
-          } : undefined}
-        >
-          {i < count && (
-            <span className="absolute inset-0 rounded-full" style={{
-              background: "linear-gradient(135deg, rgba(255,255,255,0.4), transparent 60%)",
-            }} />
-          )}
-        </div>
-      ))}
     </div>
   );
 }

@@ -251,6 +251,7 @@
   .board-cell {
     background: #F0E9D8;
     color: #1F2937;
+    border: 1px solid rgba(0, 0, 0, 0.12);
   }
 
   /* Near-black game background with purple nebula glow */

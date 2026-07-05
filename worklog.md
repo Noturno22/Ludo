@@ -397,3 +397,44 @@ Stage Summary:
 - Screens count: 27 ecrãs
 - GameScreen.tsx: 1565 linhas
 - Recomendação: mitigar OOM do next dev no sandbox (4GB) com NODE_OPTIONS ou build standalone para QA pesado
+
+---
+Task ID: 14
+Agent: senior-fix-pieces (Z.ai Code)
+Task: Corrigir peças da base no tabuleiro — bug dos 64 círculos sobrepostos + polimento visual
+
+Work Log:
+- Lido prompt detalhado em /home/z/my-project/upload/prompt-agent-fix-pecas-tabuleiro.md
+- Diagnosticada causa raiz: `<BaseTokens />` era renderizado DENTRO do loop de 225 células, activo para 16 células por base (isBaseInner = 4×4 block) → 16×4 = 64 círculos sobrepostos numa área que devia mostrar só 4 peças. Este era o efeito "textura de pontinhos" / aspecto amador.
+- Confirmado Caso B: `tokenToCoord(color, -1)` devolve `null` (progress < 0), logo peças na base NÃO estão em `cellTokens` e só podem ser desenhadas pelo sistema BaseTokens.
+
+Correcções aplicadas em src/screens/GameScreen.tsx:
+1. REMOVIDO: `{isBaseInner && base && <BaseTokens .../>}` do interior do loop de células (linha ~1295)
+2. ADICIONADO: overlay de peças da base como irmão do loop de células, renderiza EXACTAMENTE 4 peões por cor, posicionados via BASE_TOKEN_SLOTS[color][tokenId] com left/top em percentagem do tabuleiro
+3. Peões da base são agora TOCÁVEIS quando movable (dice=6, my turn, token in base): onClick → onSelectToken(tokenId), ring-2 ring-amber-400 + animate-pulse-gold
+4. Estilo 3D gloss: border-2 border-white/80, boxShadow com inset highlight + glow colorido, gradient overlay linear-gradient(135deg, rgba(255,255,255,0.45), transparent 55%)
+5. Peças no tabuleiro (on-path) actualizadas para o mesmo estilo 3D gloss (antes eram ludo-token h-3 w-3 sem profundidade)
+6. Bases: células do perímetro (isBaseCell && !isBaseInner) agora com opacity-40 → efeito "moldura" em vez de bloco sólido
+7. .board-cell CSS: adicionado border: 1px solid rgba(0,0,0,0.12) para separação visível entre células do percurso
+8. REMOVIDO: função BaseTokens antiga (não utilizada, código morto)
+
+Preservado (não tocado):
+- Setas de entrada (→ ↓ ← ↑) ✓
+- Estrelas de casa segura (★) ✓
+- Pinwheel + troféu central ✓
+- movableTokenIds, isMyTurn, onSelectToken ✓
+- "Toca numa peça destacada para mover!" ✓
+- Toda a lógica de jogo, handlers, estado, socket events ✓
+
+Verificação:
+- `bun run lint` → exit 0, 0 erros
+- Verificação código: BaseTokens no loop = 0 ✓, overlay = 1 ✓, função antiga = 0 ✓
+- Serviços: dev:200, game-service:400 (saudável)
+- agent-browser: app carrega, auto-login MestreLudo, game room lobby renderiza com código WJ9PJW, "Marcar como Pronto" + "COMEÇAR JOGO" (disabled até 2+ jogadores)
+- Screenshots: /tmp/nti-fix-9-s1-lobby.png
+
+Stage Summary:
+- Bug dos 64 círculos sobrepostos CORRIGIDO — cada base mostra agora exactamente 4 peões 3D
+- Peças da base são tocáveis quando o dado as torna elegíveis (dice=6)
+- Tabuleiro com aspecto profissional: células cremes com bordas, bases com moldura, peças 3D gloss, centro pinwheel
+- Lógica de jogo 100% intacta
