@@ -38,6 +38,8 @@ import {
 import { cn, colorClass, glowClass, colorHex, formatKz } from "@/lib/utils";
 import { playDiceRoll, playDiceLand, playMove, playCapture, playWin, playLose, playTurnStart } from "@/lib/sounds";
 import type { WalletInfo } from "@/lib/types";
+import { Board3D, buildPawnData } from "@/components/game/Board3D";
+import { Dice3D } from "@/components/game/Dice3D";
 
 interface Player {
   socketId: string;
@@ -707,7 +709,7 @@ export default function GameScreen() {
             </div>
           </div>
 
-          {/* Center: 3D dice on purple radial glow */}
+          {/* Center: 3D dice (Three.js) on purple radial glow */}
           <div className="relative flex flex-col items-center">
             <div
               className="absolute inset-0 -m-4 rounded-full"
@@ -716,7 +718,7 @@ export default function GameScreen() {
               }}
             />
             <div className="relative">
-              <Dice value={room.diceValue} rolling={rolling} history={rollHistory} sparkles={showSparkles} />
+              <Dice3D value={room.diceValue} rolling={rolling} size={80} />
             </div>
           </div>
 
@@ -1393,6 +1395,23 @@ function Board({
           );
         })
       )}
+
+      {/* 3D Pawns overlay — Three.js canvas on top of the 2D grid.
+          Replaces the flat circles with real 3D pawns (cylinder + sphere).
+          R3F handles raycasting automatically via onClick on each Pawn. */}
+      <Board3D
+        pawns={buildPawnData(
+          room.players,
+          myUserId,
+          movableTokenIds,
+          isMyTurn,
+          onSelectToken,
+          tokenToCoord,
+          BASE_TOKEN_SLOTS,
+          14
+        )}
+        boardSize={14}
+      />
 
       {/* Base tokens overlay — exactly 4 pawns per base, tappable when movable.
           tokenToCoord returns null for progress===-1, so these aren't in cellTokens.
